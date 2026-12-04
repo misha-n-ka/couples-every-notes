@@ -1,0 +1,278 @@
+"use client"
+
+import { useState, type ReactNode } from "react"
+import { ru } from "date-fns/locale"
+import { CalendarDays } from "lucide-react"
+
+import { Button } from "@/components/ui/button"
+import { Calendar } from "@/components/ui/calendar"
+import { Field, FieldLabel } from "@/components/ui/field"
+import { Input } from "@/components/ui/input"
+import { NativeSelect } from "@/components/ui/native-select"
+import {
+  Popover,
+  PopoverContent,
+  PopoverTitle,
+  PopoverTrigger,
+} from "@/components/ui/popover"
+import { formatTimeInput } from "@/lib/notes"
+import type { NoteSchedule, PrivateNote } from "@/lib/private-note"
+
+export type ScheduleDraft = {
+  kind: "none" | "all-day" | "timed"
+  date: string
+  start: string
+  end: string
+  timeZone: string
+}
+
+export const emptySchedule: ScheduleDraft = {
+  kind: "none",
+  date: "",
+  start: "",
+  end: "",
+  timeZone: "Europe/Moscow",
+}
+
+const dateLabel = new Intl.DateTimeFormat("ru-RU", {
+  dateStyle: "long",
+  timeZone: "UTC",
+})
+
+export function formatNoteSchedule(schedule: NoteSchedule) {
+  return schedule.kind === "all-day"
+    ? `${dateLabel.format(new Date(schedule.date))}, весь день`
+    : `${schedule.start.replace("T", " ")} — ${schedule.end.replace("T", " ")} (${schedule.timeZone})`
+}
+
+function DateField({
+  id,
+  value,
+  onChange,
+  busy,
+}: {
+  id: string
+  value: string
+  onChange: (date: string) => void
+  busy: boolean
+}) {
+  const [open, setOpen] = useState(false)
+  const selected = value ? new Date(`${value}T00:00:00`) : undefined
+
+  return (
+    <Popover open={open && !busy} onOpenChange={setOpen}>
+      <PopoverTrigger
+        id={id}
+        disabled={busy}
+        render={
+          <Button
+            type="button"
+            variant="outline"
+            className="min-h-11 w-full justify-between gap-(--space-2) bg-surface-card px-(--space-3) font-normal text-text-primary"
+          />
+        }
+      >
+        <span className="min-w-0 truncate">
+          {selected ? dateLabel.format(new Date(value)) : "Выберите дату"}
+        </span>
+        <CalendarDays className="text-text-secondary" aria-hidden="true" />
+      </PopoverTrigger>
+      <PopoverContent
+        align="start"
+        className="max-h-(--available-height) w-fit max-w-[calc(100dvw-0.625rem)] overflow-y-auto rounded-(--radius-card) border-border-default bg-surface-card p-0 text-text-primary shadow-card"
+      >
+        <PopoverTitle className="sr-only">Выбор даты</PopoverTitle>
+        <Calendar
+          className="p-0 [--cell-size:2.75rem] sm:p-(--space-2)"
+          locale={ru}
+          weekStartsOn={1}
+          mode="single"
+          autoFocus
+          defaultMonth={selected}
+          selected={selected}
+          onSelect={(date) => {
+            onChange(date ? calendarDate(date) : "")
+            setOpen(false)
+          }}
+        />
+      </PopoverContent>
+    </Popover>
+  )
+}
+
+export function NoteScheduleFields({
+  value,
+  onChange,
+  busy,
+}: {
+  value: ScheduleDraft
+  onChange: (value: ScheduleDraft) => void
+  busy: boolean
+}) {
+  return (
+    <fieldset className="grid min-w-0 gap-(--space-3) rounded-(--radius-card) border border-border-default p-(--space-3)">
+      <legend className="px-(--space-1) text-sm font-semibold text-text-primary">
+        Событие
+      </legend>
+      <Field className="gap-(--space-2)">
+        <FieldLabel htmlFor="note-schedule-kind">Расписание</FieldLabel>
+        <NativeSelect
+          id="note-schedule-kind"
+          value={value.kind}
+          disabled={busy}
+          onChange={(event) => {
+            const kind = event.target.value
+            if (kind === "none" || kind === "all-day" || kind === "timed") {
+              onChange({ ...value, kind })
+            }
+          }}
+        >
+          <option value="none">Без расписания</option>
+          <option value="all-day">Весь день</option>
+          <option value="timed">Начало и окончание</option>
+        </NativeSelect>
+      </Field>
+      {value.kind === "all-day" && (
+        <Field className="gap-(--space-2)">
+          <FieldLabel htmlFor="note-event-date">Дата</FieldLabel>
+          <DateField
+            id="note-event-date"
+            busy={busy}
+            value={value.date}
+            onChange={(date) => onChange({ ...value, date })}
+          />
+        </Field>
+      )}
+      {value.kind === "timed" && (
+        <>
+          {(
+            [
+              ["start", "начала"],
+              ["end", "окончания"],
+            ] as const
+          ).map(([field, label]) => {
+            const [date, time = ""] = value[field].split("T")
+            const id = `note-event-${field}`
+            const update = (nextDate: string, nextTime: string) =>
+              onChange({
+                ...value,
+                [field]: nextDate || nextTime ? `${nextDate}T${nextTime}` : "",
+              })
+            return (
+              <div
+                className="grid min-w-0 gap-(--space-2) sm:grid-cols-[minmax(0,1fr)_8rem]"
+                key={field}
+              >
+                <Field className="min-w-0 gap-(--space-2)">
+                  <FieldLabel htmlFor={id}>Дата {label}</FieldLabel>
+                  <DateField
+                    id={id}
+                    value={date}
+                    onChange={(next) => update(next, time)}
+                    busy={busy}
+                  />
+                </Field>
+                <Field className="gap-(--space-2)">
+                  <FieldLabel htmlFor={`${id}-time`}>Время {label}</FieldLabel>
+                  <Input
+                    id={`${id}-time`}
+                    type="text"
+                    className="rounded-(--radius-control) border-border-default bg-surface-card px-(--space-3) text-text-primary tabular-nums"
+                    inputMode="numeric"
+                    placeholder="ЧЧ:ММ"
+                    maxLength={5}
+                    pattern="(?:[01][0-9]|2[0-3]):[0-5][0-9]"
+                    required
+                    disabled={busy}
+                    value={time}
+                    onChange={(event) =>
+                      update(date, formatTimeInput(event.target.value))
+                    }
+                  />
+                </Field>
+              </div>
+            )
+          })}
+          <Field className="gap-(--space-2)">
+            <FieldLabel htmlFor="note-event-zone">Часовой пояс</FieldLabel>
+            <Input
+              id="note-event-zone"
+              className="rounded-(--radius-control) border-border-default bg-surface-card px-(--space-3) text-text-primary"
+              list="note-event-zones"
+              required
+              disabled={busy}
+              value={value.timeZone}
+              onChange={(event) =>
+                onChange({ ...value, timeZone: event.target.value })
+              }
+            />
+            <datalist id="note-event-zones">
+              {Intl.supportedValuesOf("timeZone").map((zone) => (
+                <option key={zone} value={zone} />
+              ))}
+              <option value="UTC" />
+            </datalist>
+          </Field>
+        </>
+      )}
+    </fieldset>
+  )
+}
+
+function calendarDate(date: Date) {
+  return [
+    String(date.getFullYear()).padStart(4, "0"),
+    String(date.getMonth() + 1).padStart(2, "0"),
+    String(date.getDate()).padStart(2, "0"),
+  ].join("-")
+}
+
+function occursOn(schedule: NoteSchedule | null, date: string) {
+  if (!schedule) return false
+  if (schedule.kind === "all-day") return schedule.date === date
+  const endDate = schedule.end.slice(0, 10)
+  return (
+    schedule.start.slice(0, 10) <= date &&
+    (date < endDate || (date === endDate && !schedule.end.endsWith("T00:00")))
+  )
+}
+
+export function NoteCalendar({
+  notes,
+  renderNotes,
+}: {
+  notes: PrivateNote[]
+  renderNotes: (notes: PrivateNote[]) => ReactNode
+}) {
+  const [day, setDay] = useState<Date>(() => new Date())
+  const selectedDate = calendarDate(day)
+  const matches = (date: string) =>
+    notes.filter((note) => occursOn(note.schedule, date))
+  return (
+    <div className="grid min-w-0 items-start gap-6 md:grid-cols-[auto_minmax(0,1fr)]">
+      <div className="-mx-4 min-w-0 sm:mx-0">
+        <Calendar
+          className="mx-auto max-w-full rounded-(--radius-card) border border-border-default p-(--space-1) [--cell-size:2.75rem] sm:mx-0 sm:p-(--space-3)"
+          locale={ru}
+          weekStartsOn={1}
+          mode="single"
+          selected={day}
+          onSelect={(date) => date && setDay(date)}
+          modifiers={{
+            event: (date) => matches(calendarDate(date)).length > 0,
+          }}
+          modifiersClassNames={{
+            event:
+              "font-semibold underline decoration-action-primary decoration-2 underline-offset-4",
+          }}
+        />
+      </div>
+      <section className="grid min-w-0 gap-3">
+        <h2 className="text-xl font-semibold">
+          {dateLabel.format(new Date(selectedDate))}
+        </h2>
+        {renderNotes(matches(selectedDate))}
+      </section>
+    </div>
+  )
+}

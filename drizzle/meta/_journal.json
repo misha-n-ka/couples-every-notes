@@ -1,0 +1,20 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1795892367223,
+      "tag": "0000_accounts_and_private_notes",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1795941461718,
+      "tag": "0001_pair_note_visibility_schedule",
+      "breakpoints": true
+    }
+  ]
+}

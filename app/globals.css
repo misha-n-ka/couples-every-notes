@@ -96,8 +96,7 @@
   --rose: #56343f;
   --sage: #30483e;
   --sky: #38405e;
-  --elevation-card:
-    0 1px 2px rgb(0 0 0 / 0.24), 0 8px 24px rgb(0 0 0 / 0.18);
+  --elevation-card: 0 1px 2px rgb(0 0 0 / 0.24), 0 8px 24px rgb(0 0 0 / 0.18);
   --elevation-card-hover: 0 8px 20px -12px rgb(0 0 0 / 0.55);
   --elevation-card-pressed: 0 2px 8px -6px rgb(0 0 0 / 0.45);
 }
@@ -173,6 +172,62 @@ body {
 
 [data-slot="button"]:not(:disabled):active {
   transform: translateY(1px);
+}
+
+.phase-two-controls
+  :is([data-slot="button"], [data-slot="input"], [data-slot="textarea"]) {
+  min-height: 2.75rem;
+  font-size: 1rem;
+  line-height: 1.5;
+}
+
+.phase-two-controls [data-slot="button"] {
+  min-width: 2.75rem;
+  max-width: 100%;
+  font-weight: 600;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.phase-two-controls [data-slot="button"][aria-disabled="true"] {
+  opacity: 0.5;
+}
+
+.phase-two-controls
+  :is(
+    [data-slot="field-label"],
+    [data-slot="field-error"],
+    .notes-navigation [data-slot="button"]
+  ) {
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+}
+
+.phase-two-controls .notes-navigation [data-slot="button"]:not([aria-current]) {
+  font-weight: 400;
+}
+
+@media (width < 64rem) {
+  .notes-navigation {
+    padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+  }
+
+  .notes-notification {
+    bottom: calc(5rem + env(safe-area-inset-bottom));
+  }
+}
+
+@media (width < 40rem) {
+  .note-compose {
+    top: var(--note-viewport-top, 0px);
+    left: 0;
+    height: min(100dvh, var(--note-viewport-height, 100dvh));
+    translate: none;
+    padding-top: max(1rem, env(safe-area-inset-top));
+    padding-right: max(1rem, env(safe-area-inset-right));
+    padding-bottom: max(1rem, env(safe-area-inset-bottom));
+    padding-left: max(1rem, env(safe-area-inset-left));
+  }
 }
 
 .interactive-surface {

@@ -1,7 +1,7 @@
 {
   "contract": "1.0.0",
   "flavor": "core",
-  "milestone": "v1.0",
+  "milestone": "v1.0 — MVP",
   "phases": [
     {
       "number": "1",
@@ -11,17 +11,17 @@
     {
       "number": "2",
       "name": "Аккаунт и первая личная заметка",
-      "status": "planned"
+      "status": "complete"
     },
     {
       "number": "3",
       "name": "Приглашение партнёра и общие заметки",
-      "status": "pending"
+      "status": "in_progress"
     },
     {
       "number": "4",
       "name": "События и экспорт в календарь",
-      "status": "pending"
+      "status": "in_progress"
     },
     {
       "number": "5",
@@ -35,9 +35,9 @@
     }
   ],
   "next": {
-    "command": "$gsd-execute-phase 2",
-    "label": "Реализация аккаунта и первой личной заметки",
-    "reason": "Все четыре плана прошли статическую проверку. Исполнение начинается после отдельного поручения пользователя."
+    "command": "$gsd-progress --next",
+    "label": "Advance to the next step (plan phase 03)",
+    "reason": "Phase 2 of 5 — needs a plan"
   },
-  "updated_at": "2026-11-28T14:09:15Z"
+  "updated_at": "2026-12-04T17:56:34.113Z"
 }
