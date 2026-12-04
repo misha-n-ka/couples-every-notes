@@ -55,6 +55,8 @@
   --space-4: 1rem;
   --space-6: 1.5rem;
   --space-8: 2rem;
+  --space-button-gap: var(--space-2);
+  --space-tab-gap: var(--space-1);
   --elevation-card:
     0 1px 2px rgb(48 43 56 / 0.06), 0 8px 24px rgb(48 43 56 / 0.04);
   --elevation-card-hover: 0 8px 20px -12px rgb(48 43 56 / 0.32);
