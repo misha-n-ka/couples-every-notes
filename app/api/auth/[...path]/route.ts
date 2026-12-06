@@ -53,6 +53,19 @@ export async function POST(request: Request) {
     return error(400, "INVALID_INPUT")
   }
 
+  if (pathname === "/api/auth/sign-in/social") {
+    // Temporary proxy diagnostics; remove after checking Timeweb headers.
+    console.info(
+      "PROXY_HEADERS",
+      JSON.stringify({
+        names: [...request.headers.keys()].sort(),
+        realIp: request.headers.get("x-real-ip"),
+        forwardedFor: request.headers.get("x-forwarded-for"),
+        forwarded: request.headers.get("forwarded"),
+      })
+    )
+  }
+
   try {
     if (signingOut || linking) {
       const { identity } = await getVerifiedSession(request.headers)

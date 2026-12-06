@@ -106,4 +106,5 @@ Resume file: .planning/phases/03-priglashenie-partnera-i-obschie-zametki/03-CONT
 
 | Date | Task | Result |
 | --- | --- | --- |
+| 2026-12-06 | [Диагностика заголовков Timeweb](quick/20261206-proxy-headers/SUMMARY.md) | Добавлено временное логирование; проверки пройдены, передеплой выполняет пользователь |
 | 2026-12-06 | [Защита создания от спама](quick/20261206-note-spam-protection/SUMMARY.md) | Пройдено; без commit/push |
