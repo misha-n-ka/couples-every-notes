@@ -18,7 +18,12 @@ RUN DATABASE_URL=postgresql://127.0.0.1:5432/couples_build \
 
 FROM node:24-bookworm-slim AS runtime
 WORKDIR /app
-RUN npm install --global pnpm@12.21.0 && chown node:node /app
+# App Platform can run its HTTP health probe inside the container.
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends curl \
+    && rm -rf /var/lib/apt/lists/* \
+    && npm install --global pnpm@12.21.0 \
+    && chown node:node /app
 USER node
 COPY --chown=node:node package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN pnpm install --prod --frozen-lockfile
@@ -30,4 +35,6 @@ COPY --chown=node:node scripts/check-env.ts scripts/migrate.mjs ./scripts/
 COPY --chown=node:node lib/server/deployment-env.ts ./lib/server/
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1
 EXPOSE 3000
+HEALTHCHECK --interval=10s --timeout=5s --start-period=60s --retries=3 \
+    CMD ["curl", "--fail", "--silent", "--show-error", "--max-time", "4", "http://127.0.0.1:3000/api/health"]
 CMD ["pnpm", "start", "--port", "3000"]
