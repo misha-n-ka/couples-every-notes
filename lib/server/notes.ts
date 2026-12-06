@@ -1,12 +1,12 @@
 import "server-only"
 
 import { isDeepStrictEqual } from "node:util"
-import { and, desc, eq, exists, gt, isNotNull, or, sql } from "drizzle-orm"
+import { and, desc, eq, exists, gt, isNotNull, lte, or, sql } from "drizzle-orm"
 import { alias } from "drizzle-orm/pg-core"
 
 import type { NotePatch, NoteView, PrivateNoteInput } from "@/lib/private-note"
 import { db } from "./auth"
-import { notes, pairs, profiles, session } from "./schema"
+import { noteCreationRate, notes, pairs, profiles, session } from "./schema"
 
 const noteFields = {
   id: notes.id,
@@ -187,16 +187,39 @@ export function createNote(identity: Identity, input: PrivateNoteInput) {
       return { status: 200, note: { ...note, canEdit: true } } as const
     }
 
+    await tx
+      .delete(noteCreationRate)
+      .where(
+        and(
+          eq(noteCreationRate.authorProfileId, profile.id),
+          lte(
+            noteCreationRate.createdAt,
+            sql`clock_timestamp() - interval '1 minute'`
+          )
+        )
+      )
+
     const [counts] = await tx
       .select({
         total: sql<number>`count(*)::int`,
-        recent: sql<number>`count(*) filter (where ${notes.createdAt} > clock_timestamp() - interval '1 minute')::int`,
       })
       .from(notes)
       .where(eq(notes.authorProfileId, profile.id))
     if (counts.total >= 500)
       return { status: 409, code: "NOTE_LIMIT_REACHED" } as const
-    if (counts.recent >= 30)
+    const [recent] = await tx
+      .select({ total: sql<number>`count(*)::int` })
+      .from(noteCreationRate)
+      .where(
+        and(
+          eq(noteCreationRate.authorProfileId, profile.id),
+          gt(
+            noteCreationRate.createdAt,
+            sql`clock_timestamp() - interval '1 minute'`
+          )
+        )
+      )
+    if (recent.total >= 30)
       return { status: 429, code: "NOTE_RATE_LIMITED" } as const
 
     const [created] = await tx
@@ -209,6 +232,10 @@ export function createNote(identity: Identity, input: PrivateNoteInput) {
       })
       .returning(noteFields)
     if (!created) throw new Error("NOTE_WRITE_UNCONFIRMED")
+    await tx.insert(noteCreationRate).values({
+      authorProfileId: profile.id,
+      createdAt: sql`clock_timestamp()`,
+    })
     return { status: 201, note: { ...created, canEdit: true } } as const
   })
 }

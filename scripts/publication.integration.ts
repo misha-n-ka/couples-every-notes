@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process"
 // @ts-expect-error registerHooks is newer than the project's Node 20 types.
 import { registerHooks } from "node:module"
 import { drizzle } from "drizzle-orm/node-postgres"
+import { readMigrationFiles } from "drizzle-orm/migrator"
 import { Pool } from "pg"
 import type { PrivateNoteInput } from "../lib/private-note.ts"
 
@@ -84,8 +85,40 @@ try {
   if (existingTables.rowCount) {
     throw new Error("PUBLICATION_TEST_DATABASE_NOT_EMPTY")
   }
+  const [previousMigration] = readMigrationFiles({
+    migrationsFolder: "./drizzle",
+  })
+  assert.ok(previousMigration)
+  for (const statement of previousMigration.sql) await pool.query(statement)
+  await pool.query("CREATE SCHEMA drizzle")
+  await pool.query(
+    "CREATE TABLE drizzle.__drizzle_migrations (id SERIAL PRIMARY KEY, hash text NOT NULL, created_at bigint)"
+  )
+  await pool.query(
+    "INSERT INTO drizzle.__drizzle_migrations (hash, created_at) VALUES ($1, $2)",
+    [previousMigration.hash, previousMigration.folderMillis]
+  )
+  await pool.query(
+    `INSERT INTO "user" (id, name, email) VALUES ('migration-user', 'migration-user', 'migration@example.org')`
+  )
+  await pool.query(
+    "INSERT INTO profile (auth_user_id) VALUES ('migration-user')"
+  )
+  await pool.query(
+    "INSERT INTO note (author_profile_id, operation_key, title, description, visibility, is_secret) SELECT id, gen_random_uuid(), 'preserved', 'preserved', 'private', false FROM profile WHERE auth_user_id = 'migration-user'"
+  )
   const first = migrate()
   assert.equal(first.status, 0, first.stderr)
+  assert.equal(
+    (await pool.query("SELECT id FROM \"user\" WHERE id = 'migration-user'"))
+      .rowCount,
+    1
+  )
+  assert.equal(
+    (await pool.query("SELECT id FROM note WHERE title = 'preserved'"))
+      .rowCount,
+    1
+  )
   const before = await pool.query(
     "SELECT * FROM drizzle.__drizzle_migrations ORDER BY id"
   )
@@ -165,7 +198,9 @@ try {
   assert.equal(concurrent.filter((result) => result.status === 429).length, 7)
   assert.equal((await createNote(alice, secretInput)).status, 200)
   assert.equal((await createNote(alice, input())).status, 429)
-  await pool.query("UPDATE note SET created_at = now() - interval '2 minutes'")
+  await pool.query(
+    "UPDATE note_creation_rate SET created_at = now() - interval '2 minutes'"
+  )
   await pool.query(
     "INSERT INTO note (author_profile_id, operation_key, title, description, visibility, is_secret, created_at) SELECT p.id, gen_random_uuid(), 'bulk', 'bulk', 'private', false, now() - interval '2 minutes' FROM profile p CROSS JOIN generate_series(1, 470) WHERE p.auth_user_id = 'alice'"
   )
@@ -215,6 +250,82 @@ try {
     401
   )
   assert.ok(await getNote(alice.userId, remaining.id))
+
+  await pool.query('INSERT INTO "user" (id, name, email) VALUES ($1, $1, $2)', [
+    "charlie",
+    "charlie@example.org",
+  ])
+  await pool.query(
+    "INSERT INTO session (id, user_id, token, expires_at, updated_at) VALUES ($1, $2, $3, now() + interval '1 day', now())",
+    ["charlie-session", "charlie", "charlie-token"]
+  )
+  const charlie = { userId: "charlie", sessionId: "charlie-session" }
+  const repeatedInput = input()
+  const initial = await createNote(charlie, repeatedInput)
+  assert.equal(initial.status, 201)
+  if (initial.status !== 201) throw new Error("Initial creation failed")
+  assert.equal((await createNote(charlie, repeatedInput)).status, 200)
+  assert.equal(
+    (await createNote(charlie, { ...repeatedInput, title: "Different" }))
+      .status,
+    409
+  )
+  await assert.rejects(
+    createNote(charlie, { ...input(), title: null as unknown as string })
+  )
+  const rolledBackInput = input()
+  await pool.query(
+    "ALTER TABLE note_creation_rate ADD CONSTRAINT test_reject_event CHECK (false) NOT VALID"
+  )
+  await assert.rejects(createNote(charlie, rolledBackInput))
+  await pool.query(
+    "ALTER TABLE note_creation_rate DROP CONSTRAINT test_reject_event"
+  )
+  assert.equal(
+    (
+      await pool.query("SELECT id FROM note WHERE operation_key = $1", [
+        rolledBackInput.operationKey,
+      ])
+    ).rowCount,
+    0
+  )
+  assert.equal((await deleteNote(charlie, initial.note.id)).status, 204)
+  const recreated = await createNote(charlie, repeatedInput)
+  assert.equal(recreated.status, 201)
+  if (recreated.status !== 201) throw new Error("Recreation failed")
+  assert.notEqual(recreated.note.id, initial.note.id)
+  assert.equal((await deleteNote(charlie, recreated.note.id)).status, 204)
+  for (let i = 0; i < 28; i++) {
+    const created = await createNote(charlie, input())
+    assert.equal(created.status, 201)
+    if (created.status !== 201) throw new Error("Creation failed")
+    assert.equal((await deleteNote(charlie, created.note.id)).status, 204)
+  }
+  assert.equal((await listNotes(charlie.userId, "mine")).length, 0)
+  assert.equal((await createNote(charlie, input())).status, 429)
+  assert.equal(
+    (await createNote({ ...charlie, sessionId: "revoked" }, input())).status,
+    401
+  )
+  const rateCount = async () =>
+    Number(
+      (
+        await pool.query(
+          "SELECT count(*) FROM note_creation_rate r JOIN profile p ON p.id = r.author_profile_id WHERE p.auth_user_id = $1",
+          [charlie.userId]
+        )
+      ).rows[0].count
+    )
+  assert.equal(await rateCount(), 30)
+  const other = await createNote(bob, input())
+  assert.equal(other.status, 201)
+  assert.equal(await rateCount(), 30)
+  await pool.query(
+    "UPDATE note_creation_rate SET created_at = now() - interval '2 minutes' WHERE author_profile_id = (SELECT id FROM profile WHERE auth_user_id = $1)",
+    [charlie.userId]
+  )
+  assert.equal((await createNote(charlie, input())).status, 201)
+  assert.equal(await rateCount(), 1)
   console.log("PUBLICATION_INTEGRATION_OK")
 } finally {
   await pool.end()

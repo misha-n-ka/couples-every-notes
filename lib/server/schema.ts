@@ -99,6 +99,23 @@ export const profiles = pgTable("profile", {
     .references(() => user.id),
 })
 
+export const noteCreationRate = pgTable(
+  "note_creation_rate",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    authorProfileId: uuid("author_profile_id")
+      .notNull()
+      .references(() => profiles.id),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+  },
+  (table) => [
+    index("note_creation_rate_author_created_at_idx").on(
+      table.authorProfileId,
+      table.createdAt
+    ),
+  ]
+)
+
 export const pairs = pgTable(
   "pair",
   {
