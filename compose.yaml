@@ -1,0 +1,66 @@
+x-postgres: &postgres
+  image: postgres:17.12-bookworm
+  entrypoint:
+    - /bin/sh
+    - -ec
+    - |
+      : "$${POSTGRES_PASSWORD:?Укажите пароль в env-файле выбранной среды}"
+      exec docker-entrypoint.sh postgres
+  healthcheck:
+    test:
+      [
+        "CMD-SHELL",
+        'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"',
+      ]
+    interval: 2s
+    timeout: 3s
+    retries: 30
+
+services:
+  db:
+    <<: *postgres
+    environment:
+      POSTGRES_DB: couples_dev
+      POSTGRES_USER: couples_dev
+      POSTGRES_PASSWORD: ${PG_DEV_PASSWORD:-}
+    ports:
+      - "127.0.0.1:5432:5432"
+    networks: [dev]
+    volumes:
+      - db-dev-data:/var/lib/postgresql/data
+
+  mail:
+    image: axllent/mailpit:v1.34.0
+    ports:
+      - "127.0.0.1:1025:1025"
+      - "127.0.0.1:8025:8025"
+    networks: [dev]
+
+  db-test:
+    <<: *postgres
+    profiles: [test]
+    environment:
+      POSTGRES_DB: couples_test
+      POSTGRES_USER: couples_test
+      POSTGRES_PASSWORD: ${PG_TEST_PASSWORD:-}
+    ports:
+      - "127.0.0.1:55432:5432"
+    networks: [test]
+    volumes:
+      - db-test-data:/var/lib/postgresql/data
+
+  mail-test:
+    image: axllent/mailpit:v1.34.0
+    profiles: [test]
+    ports:
+      - "127.0.0.1:11025:1025"
+      - "127.0.0.1:18025:8025"
+    networks: [test]
+
+networks:
+  dev:
+  test:
+
+volumes:
+  db-dev-data:
+  db-test-data:
