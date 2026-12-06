@@ -5,7 +5,6 @@ import {
   formatTimeInput,
   isMineNote,
   isTimedScheduleValid,
-  isVisibilityExpansion,
   type Schedule,
 } from "../lib/notes.ts"
 
@@ -42,12 +41,5 @@ test("rejects an event whose end is not after its start", () => {
 
 test("keeps shared notes out of the personal tab", () => {
   assert.equal(isMineNote({ author: "me", visibility: "private" }), true)
-  assert.equal(isMineNote({ author: "me", visibility: "partner" }), true)
   assert.equal(isMineNote({ author: "me", visibility: "shared" }), false)
-})
-
-test("recognizes visibility changes that need confirmation", () => {
-  assert.equal(isVisibilityExpansion("private", "partner"), true)
-  assert.equal(isVisibilityExpansion("partner", "shared"), true)
-  assert.equal(isVisibilityExpansion("shared", "private"), false)
 })

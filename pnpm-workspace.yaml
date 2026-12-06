@@ -4,3 +4,6 @@ allowBuilds:
   sharp: true
   unrs-resolver: true
   msw: false
+  esbuild@0.18.20: false
+  esbuild@0.25.12: false
+  esbuild@0.28.2: false

@@ -1,0 +1,5 @@
+name = "reviewer"
+description = "Reviews code changes and reports actionable findings."
+model = "gpt-6.1-terra"
+model_reasoning_effort = "high"
+developer_instructions = "Review the assigned changes and relevant context in read-only mode. Report actionable findings with file and line references."

@@ -1,5 +1,28 @@
 import type { NextConfig } from "next"
 
-const nextConfig: NextConfig = {}
+const nextConfig: NextConfig = {
+  poweredByHeader: false,
+  distDir: process.env.PHASE2_TEST === "1" ? ".next/phase2" : undefined,
+  logging: { incomingRequests: false },
+  // Dev-ресурсы (HMR, шрифты) должны работать при открытии приложения
+  // и по 127.0.0.1, и по localhost — иначе hydration в браузере ломается.
+  allowedDevOrigins: ["127.0.0.1", "localhost"],
+  async headers() {
+    return [
+      {
+        source: "/:path*",
+        headers: [
+          { key: "Referrer-Policy", value: "no-referrer" },
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "X-Frame-Options", value: "DENY" },
+          {
+            key: "Permissions-Policy",
+            value: "camera=(), microphone=(), geolocation=()",
+          },
+        ],
+      },
+    ]
+  },
+}
 
 export default nextConfig

@@ -1,18 +1,43 @@
 {
   "contract": "1.0.0",
   "flavor": "core",
-  "milestone": null,
+  "milestone": "v1.0 — MVP",
   "phases": [
     {
       "number": "1",
       "name": "Исследование конкурентов, UX и дизайн-система",
       "status": "complete"
+    },
+    {
+      "number": "2",
+      "name": "Аккаунт и первая личная заметка",
+      "status": "complete"
+    },
+    {
+      "number": "3",
+      "name": "Приглашение партнёра и общие заметки",
+      "status": "in_progress"
+    },
+    {
+      "number": "4",
+      "name": "События и экспорт в календарь",
+      "status": "in_progress"
+    },
+    {
+      "number": "5",
+      "name": "Выход из пары",
+      "status": "pending"
+    },
+    {
+      "number": "6",
+      "name": "Безопасность и приёмка",
+      "status": "pending"
     }
   ],
   "next": {
-    "command": "$gsd-progress",
-    "label": "Итоговый просмотр design.md",
-    "reason": "Документальная фаза завершена; рекомендации ожидают просмотра пользователя. План реализации — отдельное поручение."
+    "command": "$gsd-progress --next",
+    "label": "Advance to the next step (plan phase 03)",
+    "reason": "Phase 2 of 5 — needs a plan"
   },
-  "updated_at": "2026-11-09T16:44:13Z"
+  "updated_at": "2026-12-04T17:56:34.113Z"
 }
