@@ -35,12 +35,12 @@ const loopbackOrigin = ["127.0.0.1", "localhost", "[::1]"].includes(
 )
 const trustedIpHeader = loopbackOrigin
   ? null
-  : (process.env.AUTH_TRUSTED_IP_HEADER?.trim() || "x-real-ip").toLowerCase()
+  : (
+      process.env.AUTH_TRUSTED_IP_HEADER?.trim() || "x-forwarded-for"
+    ).toLowerCase()
 if (
   trustedIpHeader &&
-  (!/^x-[a-z0-9-]+$/.test(trustedIpHeader) ||
-    trustedIpHeader === "x-forwarded-for" ||
-    baseUrl.protocol !== "https:")
+  (!/^x-[a-z0-9-]+$/.test(trustedIpHeader) || baseUrl.protocol !== "https:")
 ) {
   throw new Error("Public auth requires HTTPS and a trusted client IP header")
 }

@@ -107,7 +107,7 @@ test("OAuth start rejects a foreign origin", async () => {
   assert.equal(state.forwarded, null)
 })
 
-test("OAuth diagnostics log header names and proxy IPs without credentials", async (context) => {
+test("OAuth start still rejects a missing trusted IP without logging headers", async (context) => {
   const log = context.mock.method(console, "info", () => {})
   state.clientIp = null
   const request = post(
@@ -123,17 +123,7 @@ test("OAuth diagnostics log header names and proxy IPs without credentials", asy
   assert.equal((await POST(request)).status, 503)
   assert.equal(state.forwarded, null)
 
-  assert.equal(log.mock.calls.length, 1)
-  const [marker, payload] = log.mock.calls[0].arguments
-  assert.equal(marker, "PROXY_HEADERS")
-  assert.deepEqual(JSON.parse(payload), {
-    names: [...request.headers.keys()].sort(),
-    realIp: null,
-    forwardedFor: "192.0.2.2, 192.0.2.3",
-    forwarded: null,
-  })
-  assert.ok(!payload.includes("synthetic-session-secret"))
-  assert.ok(!payload.includes("synthetic-token-secret"))
+  assert.equal(log.mock.calls.length, 0)
 })
 
 test("OAuth start fixes provider and redirects and preserves the state cookie", async () => {

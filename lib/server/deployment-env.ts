@@ -48,10 +48,7 @@ export function validateDeploymentEnvironment(env: NodeJS.ProcessEnv): void {
   }
 
   const ipHeader = env.AUTH_TRUSTED_IP_HEADER?.trim().toLowerCase()
-  if (
-    ipHeader &&
-    (!/^x-[a-z0-9-]+$/.test(ipHeader) || ipHeader === "x-forwarded-for")
-  ) {
+  if (ipHeader && !/^x-[a-z0-9-]+$/.test(ipHeader)) {
     throw new Error(
       "AUTH_TRUSTED_IP_HEADER must identify one trusted client IP"
     )

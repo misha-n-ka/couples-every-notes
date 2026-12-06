@@ -31,12 +31,14 @@ function rejects(env: NodeJS.ProcessEnv, name: string) {
 }
 
 test("accepts a complete HTTPS deployment environment", () => {
-  assert.doesNotThrow(() =>
-    validateDeploymentEnvironment({
-      ...valid,
-      AUTH_TRUSTED_IP_HEADER: "x-real-ip",
-    })
-  )
+  for (const header of [undefined, "x-forwarded-for", "x-real-ip"]) {
+    assert.doesNotThrow(() =>
+      validateDeploymentEnvironment({
+        ...valid,
+        AUTH_TRUSTED_IP_HEADER: header,
+      })
+    )
+  }
 })
 
 test("rejects missing, empty and placeholder required values", () => {
@@ -68,7 +70,7 @@ test("rejects unsafe deployment configuration without disclosing secrets", () =>
       "https://user:pass@db.example.org/notes",
       "postgres://user:pass@db.example.org/",
     ],
-    AUTH_TRUSTED_IP_HEADER: ["x-forwarded-for", "forwarded", "x-bad header"],
+    AUTH_TRUSTED_IP_HEADER: ["forwarded", "x-bad header"],
     PHASE2_TEST: ["1"],
   })) {
     for (const value of values) rejects({ ...valid, [name]: value }, name)
