@@ -12,6 +12,9 @@
     "format": "prettier --write \"**/*.{ts,tsx}\"",
     "typecheck": "tsc --noEmit",
     "test": "node --experimental-strip-types --test scripts/*.test.ts",
+    "test:e2e": "playwright test",
+    "test:e2e:ui": "playwright test --ui",
+    "test:e2e:report": "playwright show-report",
     "phase2:env": "node scripts/phase2/run.mjs",
     "test:phase2": "pnpm phase2:env node --test scripts/phase2/flow.integration.ts"
   },
@@ -33,6 +36,7 @@
     "react-dom": "19.3.1"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "@tailwindcss/postcss": "^4",
     "@types/node": "^20",
     "@types/pg": "8.23.1",

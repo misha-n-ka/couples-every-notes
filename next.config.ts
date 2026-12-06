@@ -2,7 +2,12 @@ import type { NextConfig } from "next"
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
-  distDir: process.env.PHASE2_TEST === "1" ? ".next/phase2" : undefined,
+  distDir:
+    process.env.PLAYWRIGHT_TEST === "1"
+      ? ".next/playwright"
+      : process.env.PHASE2_TEST === "1"
+        ? ".next/phase2"
+        : undefined,
   logging: { incomingRequests: false },
   // Dev-ресурсы (HMR, шрифты) должны работать при открытии приложения
   // и по 127.0.0.1, и по localhost — иначе hydration в браузере ломается.
