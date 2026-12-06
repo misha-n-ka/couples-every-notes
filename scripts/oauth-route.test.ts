@@ -12,6 +12,7 @@ const state = {
     sessionView: string
   },
   forwarded: null as Request | null,
+  clientIp: "192.0.2.1" as string | null,
   response: Response.json({
     url: "https://oauth.yandex.com/authorize?state=test",
   }),
@@ -43,7 +44,7 @@ const hooks = registerHooks({
         export const authOrigin = ${JSON.stringify(origin)}
         export const authClientIpHeader = 'x-couples-auth-client-ip'
         export const auth = { handler: async request => { state.forwarded = request; return state.response } }
-        export const getAuthClientIp = () => '192.0.2.1'
+        export const getAuthClientIp = () => state.clientIp
         export const getVerifiedSession = async () => ({ identity: state.identity })
         export const revokeSession = async () => { state.revoked = true }
         export const privateHeaders = source => {
@@ -62,6 +63,7 @@ hooks.deregister()
 beforeEach(() => {
   state.identity = null
   state.forwarded = null
+  state.clientIp = "192.0.2.1"
   state.revoked = false
   state.response = Response.json({
     url: "https://oauth.yandex.com/authorize?state=test",
@@ -103,6 +105,35 @@ test("OAuth start rejects a foreign origin", async () => {
     403
   )
   assert.equal(state.forwarded, null)
+})
+
+test("OAuth diagnostics log header names and proxy IPs without credentials", async (context) => {
+  const log = context.mock.method(console, "info", () => {})
+  state.clientIp = null
+  const request = post(
+    "sign-in/social",
+    {},
+    {
+      cookie: "session=synthetic-session-secret",
+      authorization: "Bearer synthetic-token-secret",
+      "x-forwarded-for": "192.0.2.2, 192.0.2.3",
+    }
+  )
+
+  assert.equal((await POST(request)).status, 503)
+  assert.equal(state.forwarded, null)
+
+  assert.equal(log.mock.calls.length, 1)
+  const [marker, payload] = log.mock.calls[0].arguments
+  assert.equal(marker, "PROXY_HEADERS")
+  assert.deepEqual(JSON.parse(payload), {
+    names: [...request.headers.keys()].sort(),
+    realIp: null,
+    forwardedFor: "192.0.2.2, 192.0.2.3",
+    forwarded: null,
+  })
+  assert.ok(!payload.includes("synthetic-session-secret"))
+  assert.ok(!payload.includes("synthetic-token-secret"))
 })
 
 test("OAuth start fixes provider and redirects and preserves the state cookie", async () => {
