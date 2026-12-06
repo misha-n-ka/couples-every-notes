@@ -1,4 +1,4 @@
-export type NoteVisibility = "private" | "partner" | "shared"
+export type NoteVisibility = "private" | "shared"
 
 export type NoteSchedule =
   | { kind: "all-day"; date: string }
@@ -24,7 +24,7 @@ export type NoteFieldCode =
 export type NoteFields = Partial<Record<NoteField, NoteFieldCode>>
 export type PrivateNoteInput = NoteValues & { operationKey: string }
 export type NotePatch = Partial<NoteValues>
-export type NoteView = "home" | "mine" | "shared" | "events"
+export type NoteView = "home" | "mine" | "secret" | "shared" | "events"
 
 type Validated<T> = {
   value?: T
@@ -202,9 +202,9 @@ function validateValues(
   if (
     (visibility !== undefined &&
       visibility !== "private" &&
-      visibility !== "partner" &&
       visibility !== "shared") ||
     (isSecret !== undefined && typeof isSecret !== "boolean") ||
+    // Секретность относится только к личным заметкам; общие всегда открыты паре.
     (isSecret === true && visibility !== undefined && visibility !== "private")
   ) {
     return { code: "INVALID_VISIBILITY" }

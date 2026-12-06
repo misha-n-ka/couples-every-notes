@@ -3,6 +3,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
@@ -14,6 +15,7 @@ import {
   CirclePlus,
   Home,
   Link,
+  Loader2Icon,
   LockKeyhole,
   NotebookPen,
   Pencil,
@@ -21,6 +23,7 @@ import {
   X,
 } from "lucide-react"
 import { cn } from "cn"
+import { useSearchParams } from "next/navigation"
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -47,29 +50,43 @@ import {
 } from "@/components/ui/empty"
 import { Field, FieldError, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import { NativeSelect } from "@/components/ui/native-select"
 import { Textarea } from "@/components/ui/textarea"
+import { toastTimeout, useToastManager } from "@/components/ui/toast"
 import {
   noteLimits,
   validateNoteText,
   type NoteField,
   type NoteFields,
   type NoteSchedule,
+  type NoteView,
   type PrivateNote,
 } from "@/lib/private-note"
 import { AccountMenu } from "./account-menu"
-import { AccountPanel, sessionChannel, type AccountStep } from "./account-panel"
+import { AccountPanel, sessionChannel } from "./account-panel"
 import Loading from "./loading"
 import {
   emptySchedule,
   formatNoteSchedule,
   NoteCalendar,
+  NoteCardSchedule,
   NoteScheduleFields,
   type ScheduleDraft,
 } from "./note-events"
 import { PairControls, type PairStatus } from "./pair-controls"
+import {
+  getSessionIssue,
+  ReloadSession,
+  showSessionError,
+} from "./session-error"
 
-type Section = "home" | "mine" | "shared" | "events"
+type Section = NoteView
+const titles: Record<Section, string> = {
+  home: "Главная",
+  mine: "Моё",
+  secret: "Секретные",
+  shared: "Общее",
+  events: "События",
+}
 const sections = [
   { id: "home", label: "Главная", Icon: Home },
   { id: "mine", label: "Заметки", Icon: NotebookPen },
@@ -80,25 +97,17 @@ function NoteBadge({
   visibility,
   isSecret,
 }: Pick<PrivateNote, "visibility" | "isSecret">) {
-  const Icon = isSecret
-    ? LockKeyhole
-    : visibility === "private"
-      ? NotebookPen
-      : Users
+  const Icon = isSecret ? LockKeyhole : visibility === "shared" ? Users : NotebookPen
   const label = isSecret
     ? "Секретная"
     : visibility === "shared"
       ? "Общая"
-      : visibility === "partner"
-        ? "Видно партнёру"
-        : "Личная"
+      : "Личная"
   const colors = isSecret
     ? "bg-text-primary text-surface-app"
     : visibility === "shared"
       ? "bg-action-primary text-text-on-primary"
-      : visibility === "partner"
-        ? "border-foreground bg-accent text-accent-foreground"
-        : "border-action-primary bg-surface-card text-text-primary"
+      : "border-action-primary bg-surface-card text-text-primary"
   return (
     <Badge
       variant="outline"
@@ -135,13 +144,11 @@ function NoteCard({
         <CardDescription className="line-clamp-3 text-base wrap-anywhere">
           {note.description}
         </CardDescription>
-        {note.schedule && (
-          <p className="text-sm wrap-anywhere text-muted-foreground">
-            {formatNoteSchedule(note.schedule)}
-          </p>
-        )}
-        <div className="mt-auto flex self-end">
-          <NoteBadge visibility={note.visibility} isSecret={note.isSecret} />
+        <div className="mt-auto grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2 self-stretch">
+          {note.schedule && <NoteCardSchedule schedule={note.schedule} />}
+          <div className="col-start-2 flex justify-end">
+            <NoteBadge visibility={note.visibility} isSecret={note.isSecret} />
+          </div>
         </div>
       </CardHeader>
       <button
@@ -170,22 +177,17 @@ function NoteCard({
 }
 
 function NoteDetailsDialog({
-  id,
-  session,
+  result,
+  onRetry,
   onClose,
   onSchedule,
 }: {
-  id: string
-  session: ReadSession
+  result: ReadResult<{ note: PrivateNote }> | undefined
+  onRetry: () => void
   onClose: () => void
   onSchedule: (note: PrivateNote) => void
 }) {
   const [attempt, setAttempt] = useState(0)
-  const result = useNoteRead<{ note: PrivateNote }>(
-    `/api/notes/${encodeURIComponent(id)}`,
-    session,
-    attempt
-  )
   const note = result?.state === "ready" ? result.value.note : undefined
   const link = note
     ? validateNoteText({ ...note, link: note.link ?? undefined }).text.link
@@ -261,7 +263,12 @@ function NoteDetailsDialog({
             </Button>
           )}
           {result?.state === "failed" && (
-            <Button onClick={() => setAttempt((value) => value + 1)}>
+            <Button
+              onClick={() => {
+                setAttempt((value) => value + 1)
+                onRetry()
+              }}
+            >
               Обновить
             </Button>
           )}
@@ -318,8 +325,8 @@ function NoteWarningActions({ children }: { children: ReactNode }) {
 function AddNoteDialog({
   note,
   createShared,
+  defaultSecret,
   scheduleEnabled,
-  canShare,
   session,
   paused,
   confirmSave,
@@ -329,8 +336,8 @@ function AddNoteDialog({
 }: {
   note: PrivateNote | null
   createShared: boolean
+  defaultSecret: boolean
   scheduleEnabled: boolean
-  canShare: boolean
   session: ReadSession
   paused: boolean
   confirmSave: () => Promise<boolean>
@@ -348,33 +355,45 @@ function AddNoteDialog({
     : { ...emptySchedule, kind: scheduleEnabled ? "all-day" : "none" }
   const isShared = note ? note.visibility === "shared" : createShared
   const [values, setValues] = useState(initialValues)
-  const [isSecret, setSecret] = useState(note?.isSecret ?? false)
-  const [isPartnerVisible, setPartnerVisible] = useState(
-    note?.visibility === "partner"
+  // Режим доступа выбирается кнопками и фиксируется при создании.
+  const [sharedSel, setSharedSel] = useState(isShared)
+  const [isSecret, setSecret] = useState(
+    note?.isSecret ?? (!isShared && defaultSecret)
   )
   const [schedule, setSchedule] = useState<ScheduleDraft>(initialSchedule)
   const [errors, setErrors] = useState<NoteFields>({})
-  const [failure, setFailure] = useState<string>()
+  const [failure, setFailure] = useState<{
+    code: string
+    connectionLost?: boolean
+  }>()
   const [busy, setBusy] = useState(false)
   const [confirmDiscard, setConfirmDiscard] = useState(false)
-  const [confirmAccess, setConfirmAccess] = useState(false)
-  const [connectionLost, setConnectionLost] = useState(false)
   const pending = useRef(false)
   const form = useRef<HTMLFormElement>(null)
+  const errorToast = useRef<HTMLDivElement>(null)
   const focusField = useRef<NoteField | undefined>(undefined)
   const operation = useRef<{ signature: string; key: string }>(null)
-  const visibility = isShared
-    ? "shared"
-    : isPartnerVisible && !isSecret
-      ? "partner"
-      : "private"
+  const visibility = sharedSel ? "shared" : "private"
   const showSchedule = scheduleEnabled || Boolean(note?.schedule)
   const failureMessage =
-    failure === "INVALID_SCHEDULE"
+    failure?.code === "INVALID_SCHEDULE"
       ? "Проверьте даты, время начала и окончания и часовой пояс."
-      : failure === "PAIR_REQUIRED"
+      : failure?.code === "PAIR_REQUIRED"
         ? "Общее пространство сейчас недоступно."
-        : "Попробуйте сохранить ещё раз."
+        : failure?.code === "NOTE_RATE_LIMITED"
+          ? "Слишком много заметок за минуту. Попробуйте через минуту."
+          : failure?.code === "NOTE_LIMIT_REACHED"
+            ? "Достигнут предел в 500 созданных заметок."
+            : failure?.code === "AUTH_UNAVAILABLE"
+              ? "Перезагрузите страницу, чтобы продолжить."
+              : failure?.code === "SAVE_SESSION_UNCONFIRMED"
+                ? "Перезагрузите страницу и проверьте, сохранилась ли заметка."
+                : "Попробуйте сохранить ещё раз."
+  const failureTitle =
+    failure?.code === "AUTH_UNAVAILABLE" ||
+    failure?.code === "SAVE_SESSION_UNCONFIRMED"
+      ? "Не удалось проверить сессию."
+      : "Не удалось сохранить заметку."
 
   const setDialog = useCallback((popup: HTMLDivElement | null) => {
     const viewport = window.visualViewport
@@ -401,6 +420,21 @@ function AddNoteDialog({
     }
   }, [errors])
 
+  const dismissFailure = useCallback(() => {
+    if (errorToast.current?.contains(document.activeElement)) {
+      form.current
+        ?.querySelector<HTMLButtonElement>('button[type="submit"]')
+        ?.focus()
+    }
+    setFailure(undefined)
+  }, [])
+
+  useEffect(() => {
+    if (!failure) return
+    const timer = window.setTimeout(dismissFailure, toastTimeout)
+    return () => window.clearTimeout(timer)
+  }, [failure, dismissFailure])
+
   function showErrors(next: NoteFields) {
     focusField.current = (["title", "description", "link"] as const).find(
       (field) => next[field]
@@ -413,28 +447,17 @@ function AddNoteDialog({
     const changed =
       JSON.stringify(values) !== JSON.stringify(initialValues) ||
       JSON.stringify(schedule) !== JSON.stringify(initialSchedule) ||
-      isSecret !== (note?.isSecret ?? false) ||
-      isPartnerVisible !== (note?.visibility === "partner")
+      isSecret !== (note?.isSecret ?? false)
     if (changed) setConfirmDiscard(true)
     else onClose()
   }
 
-  async function save(accessConfirmed = false) {
+  async function save() {
     if (pending.current) return
     const { fields, text } = validateNoteText(values)
     showErrors(fields)
     setFailure(undefined)
-    setConnectionLost(false)
     if (Object.keys(fields).length) return
-
-    if (
-      !accessConfirmed &&
-      visibility === "partner" &&
-      note?.visibility !== "partner"
-    ) {
-      setConfirmAccess(true)
-      return
-    }
     let savedSchedule: NoteSchedule | null = null
     if (schedule.kind === "all-day") {
       savedSchedule = { kind: "all-day", date: schedule.date }
@@ -476,39 +499,45 @@ function AddNoteDialog({
           cache: "no-store",
         }
       )
+      if (session.getGeneration() !== generation) {
+        setFailure({ code: "SAVE_SESSION_UNCONFIRMED" })
+        return
+      }
+      const sessionIssue = getSessionIssue(response, session.view)
+      if (sessionIssue === "invalid") {
+        session.onMismatch()
+        return
+      }
+      if (sessionIssue === "unavailable") {
+        setFailure({ code: "AUTH_UNAVAILABLE" })
+        return
+      }
       const payload: {
         note?: PrivateNote
         fields?: NoteFields
         code?: string
       } = await response.json()
       if (session.getGeneration() !== generation) {
-        setFailure("NOTE_CREATE_FAILED")
+        setFailure({ code: "SAVE_SESSION_UNCONFIRMED" })
         return
       }
       const receivedView = response.headers.get("X-Session-View")
-      if (
-        response.status === 401 ||
-        payload.code === "SESSION_CHANGED" ||
-        (receivedView && receivedView !== session.view)
-      ) {
-        session.onMismatch()
-        return
-      }
       if (
         (response.status === 200 || response.status === 201) &&
         payload.note &&
         receivedView === session.view
       ) {
         if (await confirmSave()) onSaved(payload.note)
-        else setFailure("NOTE_CREATE_FAILED")
+        else setFailure({ code: "SAVE_SESSION_UNCONFIRMED" })
       } else if (payload.fields) {
         showErrors(payload.fields)
       } else {
-        setFailure(payload.code ?? "NOTE_CREATE_FAILED")
+        setFailure({ code: payload.code ?? "NOTE_CREATE_FAILED" })
       }
     } catch {
-      setFailure("NOTE_CREATE_FAILED")
-      setConnectionLost(true)
+      if (session.getGeneration() === generation) {
+        setFailure({ code: "NOTE_CREATE_FAILED", connectionLost: true })
+      }
     } finally {
       pending.current = false
       setBusy(false)
@@ -520,9 +549,9 @@ function AddNoteDialog({
   return (
     <Dialog
       open
-      disablePointerDismissal={confirmAccess || confirmDiscard}
+      disablePointerDismissal={confirmDiscard}
       onOpenChange={(open) => {
-        if (!open && !confirmAccess && !confirmDiscard) requestClose()
+        if (!open && !confirmDiscard) requestClose()
       }}
     >
       <DialogContent
@@ -593,38 +622,58 @@ function AddNoteDialog({
                 </Field>
               )
             })}
-            {!isShared && (
-              <Field className="gap-2">
-                <FieldLabel htmlFor="note-type">Тип заметки</FieldLabel>
-                <NativeSelect
-                  id="note-type"
-                  value={isSecret ? "secret" : "personal"}
-                  disabled={busy}
-                  onChange={(event) => {
-                    const secret = event.target.value === "secret"
-                    setSecret(secret)
-                    if (secret) setPartnerVisible(false)
-                  }}
-                >
-                  <option value="personal">Личная</option>
-                  <option value="secret">Секретная</option>
-                </NativeSelect>
-                {!isSecret && (canShare || isPartnerVisible) && (
+            <Field className="gap-2">
+              {!note && (
+                <>
+                  <FieldLabel>Доступ</FieldLabel>
+                  <div
+                    role="group"
+                    aria-label="Доступ к заметке"
+                    className="flex gap-2"
+                  >
+                    <Button
+                      type="button"
+                      variant={!sharedSel ? "secondary" : "ghost"}
+                      disabled={busy}
+                      aria-pressed={!sharedSel}
+                      onClick={() => setSharedSel(false)}
+                    >
+                      Личная
+                    </Button>
+                    <Button
+                      type="button"
+                      variant={sharedSel ? "secondary" : "ghost"}
+                      disabled={busy}
+                      aria-pressed={sharedSel}
+                      onClick={() => {
+                        setSharedSel(true)
+                        setSecret(false)
+                      }}
+                    >
+                      Общая
+                    </Button>
+                  </div>
+                </>
+              )}
+              {!sharedSel && (
+                <>
                   <label className="flex min-h-11 items-center gap-2 text-sm">
                     <input
                       type="checkbox"
                       className="size-5 accent-primary"
-                      checked={isPartnerVisible}
+                      checked={isSecret}
                       disabled={busy}
-                      onChange={(event) =>
-                        setPartnerVisible(event.target.checked)
-                      }
+                      onChange={(event) => setSecret(event.target.checked)}
                     />
-                    Разрешить партнёру просмотр
+                    Секретная заметка
                   </label>
-                )}
-              </Field>
-            )}
+                  <p className="text-sm text-muted-foreground">
+                    Секретная заметка видна только вам в разделе «Секретные» и
+                    скрыта с «Главной».
+                  </p>
+                </>
+              )}
+            </Field>
             {showSchedule && (
               <NoteScheduleFields
                 value={schedule}
@@ -649,15 +698,16 @@ function AddNoteDialog({
         </form>
         {failure && (
           <div
+            ref={errorToast}
             data-slot="note-save-toast"
             className="absolute inset-x-4 top-[max(1rem,env(safe-area-inset-top))] z-10 ml-auto flex max-w-sm items-start gap-2 rounded-2xl border bg-popover p-3 text-popover-foreground shadow-lg sm:top-6 sm:right-6"
           >
             <p role="alert" className="flex-1 text-sm/5 wrap-anywhere">
               <strong className="text-destructive">
-                Не удалось сохранить заметку.
+                {failureTitle}
               </strong>
-              {connectionLost && " Проверьте подключение."} {failureMessage}{" "}
-              Код: {failure}
+              {failure.connectionLost && " Проверьте подключение."} {failureMessage}{" "}
+              Код: {failure.code}
             </p>
             <Button
               type="button"
@@ -665,38 +715,13 @@ function AddNoteDialog({
               size="icon"
               className="shrink-0"
               aria-label="Закрыть уведомление"
-              onClick={() => {
-                form.current
-                  ?.querySelector<HTMLButtonElement>('button[type="submit"]')
-                  ?.focus()
-                setFailure(undefined)
-              }}
+              onClick={dismissFailure}
             >
               <X aria-hidden="true" />
             </Button>
           </div>
         )}
       </DialogContent>
-      <Dialog open={confirmAccess} onOpenChange={setConfirmAccess}>
-        <NoteWarningContent>
-          <DialogHeader>
-            <DialogTitle className="text-xl/6 font-semibold">
-              Разрешить просмотр партнёру?
-            </DialogTitle>
-            <DialogDescription>
-              Партнёр сможет открыть эту заметку и увидеть её на «Главной».
-            </DialogDescription>
-          </DialogHeader>
-          <NoteWarningActions>
-            <DialogClose render={<Button variant="outline" />}>
-              Продолжить редактирование
-            </DialogClose>
-            <DialogClose render={<Button />} onClick={() => void save(true)}>
-              Разрешить просмотр
-            </DialogClose>
-          </NoteWarningActions>
-        </NoteWarningContent>
-      </Dialog>
       <Dialog open={confirmDiscard} onOpenChange={setConfirmDiscard}>
         <NoteWarningContent>
           <DialogHeader>
@@ -742,28 +767,37 @@ type ReadSession = {
 }
 
 type ReadResult<T> =
-  { state: "ready"; value: T } | { state: "missing" | "failed" }
+  { state: "ready"; value: T } | { state: "missing" | "failed" | "limit" }
 
 function useNoteRead<T>(
-  path: string,
+  path: string | null,
   { view, getGeneration, onMismatch }: ReadSession,
-  attempt = 0,
-  keepPrevious = false
+  attempt: number
 ) {
   const [response, setResponse] = useState<{
+    path: string
     attempt: number
     result: ReadResult<T>
+    loaded: boolean
   }>()
   useEffect(() => {
+    if (path === null) return
     const controller = new AbortController()
     const generation = getGeneration()
     const isCurrent = () =>
       !controller.signal.aborted && getGeneration() === generation
-    const setResult = (result: ReadResult<T>) =>
-      setResponse({ attempt, result })
-    async function load() {
+    async function load(url: string) {
+      const setResult = (result: ReadResult<T>) =>
+        setResponse((previous) => ({
+          path: url,
+          attempt,
+          result,
+          loaded:
+            result.state === "ready" ||
+            (previous?.path === url && previous.loaded),
+        }))
       try {
-        const response = await fetch(path, {
+        const response = await fetch(url, {
           cache: "no-store",
           signal: controller.signal,
         })
@@ -780,6 +814,14 @@ function useNoteRead<T>(
           setResult({ state: "missing" })
           return
         }
+        if (response.status === 409 && receivedView === view) {
+          const payload: { code?: string } = await response.json()
+          if (!isCurrent()) return
+          if (payload.code === "NOTE_LIST_LIMIT_EXCEEDED") {
+            setResult({ state: "limit" })
+            return
+          }
+        }
         if (!response.ok || receivedView !== view)
           throw new Error("NOTES_UNAVAILABLE")
         const value: T = await response.json()
@@ -788,12 +830,15 @@ function useNoteRead<T>(
         if (isCurrent()) setResult({ state: "failed" })
       }
     }
-    void load()
+    void load(path)
     return () => controller.abort()
   }, [path, view, getGeneration, onMismatch, attempt])
-  return keepPrevious || response?.attempt === attempt
-    ? response?.result
-    : undefined
+  const current = response?.path === path ? response : undefined
+  return {
+    result: current?.result,
+    loaded: current?.loaded ?? false,
+    pending: path !== null && current?.attempt !== attempt,
+  }
 }
 
 function Unavailable({
@@ -824,6 +869,9 @@ function Unavailable({
 
 function NotesView({
   section,
+  result,
+  detailResult,
+  onRetryDetails,
   session,
   onAdd,
   onEdit,
@@ -836,9 +884,11 @@ function NotesView({
   onSectionChange,
   retrying,
   onRetry,
-  onLoaded,
 }: {
   section: Section
+  result: ReadResult<{ notes: PrivateNote[] }> | undefined
+  detailResult: ReadResult<{ note: PrivateNote }> | undefined
+  onRetryDetails: () => void
   session: ReadSession
   onAdd: (trigger: HTMLElement) => void
   onEdit: (
@@ -855,19 +905,11 @@ function NotesView({
   onSectionChange: (section: Section) => void
   retrying: boolean
   onRetry: () => void
-  onLoaded: (success: boolean) => void
 }) {
-  const result = useNoteRead<{ notes: PrivateNote[] }>(
-    `/api/notes?view=${section}`,
-    session
-  )
+  const { add: addToast } = useToastManager()
   const heading = useRef<HTMLHeadingElement>(null)
   const cardTrigger = useRef<HTMLElement | null>(null)
   const focusCard = useRef<HTMLButtonElement>(null)
-
-  useEffect(() => {
-    if (result) onLoaded(result.state === "ready")
-  }, [result, onLoaded])
 
   useEffect(() => {
     if (!focusNoteId || !focusCard.current) return
@@ -910,28 +952,25 @@ function NotesView({
     )
   }
 
-  const titles: Record<Section, string> = {
-    home: "Главная",
-    mine: "Моё",
-    shared: "Общее",
-    events: "События",
-  }
   const notes = result?.state === "ready" ? result.value.notes : undefined
   const canAddInHeader =
     section === "home" ||
     section === "events" ||
     (section === "mine" && !!notes?.length) ||
+    (section === "secret" && !!notes?.length) ||
     (section === "shared" && !!pairStatus?.pair)
 
   return (
     <>
-      {(section === "mine" || section === "shared") && (
+      {(section === "mine" ||
+        section === "secret" ||
+        section === "shared") && (
         <div
           role="group"
           aria-label="Пространства заметок"
           className="flex flex-wrap gap-2"
         >
-          {(["mine", "shared"] as const).map((workspace) => (
+          {(["mine", "secret", "shared"] as const).map((workspace) => (
             <Button
               key={workspace}
               variant={section === workspace ? "secondary" : "ghost"}
@@ -962,12 +1001,17 @@ function NotesView({
         <PairControls
           status={pairStatus}
           sessionView={session.view}
+          getGeneration={session.getGeneration}
           onChange={onPairChange}
           onMismatch={session.onMismatch}
         />
       )}
       {!notes ? (
-        !result && !retrying ? (
+        result?.state === "limit" ? (
+          <p role="alert">
+            Список содержит больше 1000 заметок и не может быть показан целиком.
+          </p>
+        ) : !result && !retrying ? (
           <Loading />
         ) : (
           <Unavailable retrying={retrying} onRetry={onRetry} />
@@ -1008,7 +1052,13 @@ function NotesView({
               <Button
                 variant="link"
                 className="justify-self-start"
-                onClick={() => onSectionChange("shared")}
+                onClick={() =>
+                  addToast({
+                    id: "shared-space-in-development",
+                    type: "info",
+                    title: "Общее пространство пока в разработке",
+                  })
+                }
               >
                 Открыть общее пространство
               </Button>
@@ -1020,6 +1070,16 @@ function NotesView({
           notes={notes}
           renderNotes={(events) => cards(events, "На этот день событий нет")}
         />
+      ) : section === "secret" && !notes.length ? (
+        <Empty className="border px-4 sm:px-12">
+          <EmptyHeader>
+            <EmptyTitle>Секретных заметок пока нет</EmptyTitle>
+            <EmptyDescription>
+              Секретная заметка видна только вам и скрыта с «Главной»
+            </EmptyDescription>
+          </EmptyHeader>
+          <AddNoteButton onAdd={onAdd} />
+        </Empty>
       ) : section === "mine" && !notes.length ? (
         <Empty className="border px-4 sm:px-12">
           <EmptyHeader>
@@ -1031,13 +1091,13 @@ function NotesView({
           <AddNoteButton onAdd={onAdd} />
         </Empty>
       ) : (
-        cards(notes, "Общих заметок пока нет")
+        cards(notes, section === "secret" ? "Секретных заметок пока нет" : "Общих заметок пока нет")
       )}
       {selected && result?.state !== "failed" && (
         <NoteDetailsDialog
           key={selected}
-          id={selected}
-          session={session}
+          result={detailResult}
+          onRetry={onRetryDetails}
           onClose={closeDetails}
           onSchedule={(note) => onEdit(note, true, cardTrigger.current)}
         />
@@ -1046,9 +1106,36 @@ function NotesView({
   )
 }
 
+function RefreshOverlay() {
+  const overlay = useRef<HTMLDialogElement>(null)
+  useLayoutEffect(() => {
+    const dialog = overlay.current
+    if (!dialog) return
+    dialog.showModal()
+    return () => dialog.close()
+  }, [])
+
+  return (
+    <dialog
+      ref={overlay}
+      data-slot="notes-refresh"
+      aria-label="Обновляем данные…"
+      className="fixed inset-0 m-auto bg-transparent p-0 text-white backdrop:bg-black/45"
+      onCancel={(event) => event.preventDefault()}
+      onKeyDown={(event) => event.stopPropagation()}
+    >
+      <div role="progressbar" aria-label="Обновление данных">
+        <Loader2Icon aria-hidden="true" className="size-10 motion-safe:animate-spin" />
+      </div>
+    </dialog>
+  )
+}
+
 function PrivateNotes({
   session,
   paused,
+  checking,
+  refreshing,
   version,
   retrying,
   onRetry,
@@ -1057,35 +1144,81 @@ function PrivateNotes({
 }: {
   session: ReadSession
   paused: boolean
+  checking: boolean
+  refreshing: boolean
   version: number
   retrying: boolean
   onRetry: () => void
-  onLoaded: (success: boolean) => void
+  onLoaded: (version: number, success: boolean) => void
   confirmSave: () => Promise<boolean>
 }) {
-  const [section, setSection] = useState<Section>("home")
+  const requestedSection = useSearchParams().get("section")
+  const section =
+    requestedSection === "mine" ||
+    requestedSection === "secret" ||
+    requestedSection === "shared" ||
+    requestedSection === "events"
+      ? requestedSection
+      : "home"
   const [draft, setDraft] = useState<{
     note: PrivateNote | null
     schedule: boolean
   } | null>(null)
   const [selected, setSelected] = useState<string | null>(null)
-  const [saved, setSaved] = useState<{
-    id: string
-    fromHome: boolean
-    message: string
-  }>()
+  const [detailRevision, setDetailRevision] = useState(0)
+  const [saved, setSaved] = useState<{ message: string }>()
   const [focusNoteId, setFocusNoteId] = useState<string | null>(null)
   const [pairRevision, setPairRevision] = useState(0)
+
+  useEffect(() => {
+    if (!saved) return
+    const timer = window.setTimeout(() => setSaved(undefined), toastTimeout)
+    return () => window.clearTimeout(timer)
+  }, [saved])
+
   const addTrigger = useRef<HTMLElement | null>(null)
   const clearFocusNote = useCallback(() => setFocusNoteId(null), [])
-  const pairResult = useNoteRead<PairStatus>(
+  const notes = useNoteRead<{ notes: PrivateNote[] }>(
+    `/api/notes?view=${section}`,
+    session,
+    version
+  )
+  const pair = useNoteRead<PairStatus>(
     "/api/pair",
     session,
-    version + pairRevision,
-    true
+    version + pairRevision
   )
+  const profile = useNoteRead<{ name: string }>("/api/profile", session, version)
+  const details = useNoteRead<{ note: PrivateNote }>(
+    selected ? `/api/notes/${encodeURIComponent(selected)}` : null,
+    session,
+    version + detailRevision
+  )
+  const waitingForData = notes.pending || pair.pending || details.pending
+  const blocking =
+    !paused &&
+    notes.loaded &&
+    (checking || (refreshing && waitingForData))
   const pairStatus =
-    pairResult?.state === "ready" ? pairResult.value : undefined
+    pair.result?.state === "ready" ? pair.result.value : undefined
+  const displayName =
+    profile.result?.state === "ready" ? profile.result.value.name : undefined
+  const listState = notes.result?.state
+
+  useEffect(() => {
+    if (!paused && !checking && !waitingForData) {
+      onLoaded(version, listState === "ready")
+    }
+  }, [paused, checking, waitingForData, onLoaded, version, listState])
+
+  useEffect(() => {
+    function resetSelection() {
+      setSelected(null)
+      setFocusNoteId(null)
+    }
+    window.addEventListener("popstate", resetSelection)
+    return () => window.removeEventListener("popstate", resetSelection)
+  }, [])
 
   function openDraft(trigger: HTMLElement) {
     addTrigger.current = trigger
@@ -1105,14 +1238,20 @@ function PrivateNotes({
   }
 
   function changeSection(next: Section) {
-    setSection(next)
+    if (next !== section) {
+      const url = new URL(window.location.href)
+      if (next === "home") url.searchParams.delete("section")
+      else url.searchParams.set("section", next)
+      if (next !== "events") url.searchParams.delete("date")
+      window.history.pushState(null, "", url)
+    }
     setSelected(null)
     setFocusNoteId(null)
   }
 
   return (
     <>
-      {!paused && (
+      <div hidden={paused}>
         <div className="phase-two-controls min-h-dvh lg:grid lg:grid-cols-[14rem_minmax(0,1fr)]">
           <nav
             aria-label="Основная навигация"
@@ -1120,7 +1259,9 @@ function PrivateNotes({
           >
             {sections.map(({ id, Icon, label }) => {
               const active =
-                section === id || (id === "mine" && section === "shared")
+                section === id ||
+                (id === "mine" &&
+                  (section === "shared" || section === "secret"))
               return (
                 <Button
                   key={id}
@@ -1136,68 +1277,75 @@ function PrivateNotes({
             })}
           </nav>
           <div className="min-w-0">
-            <header className="flex items-center justify-end border-b px-4 py-3 sm:px-8">
+            <header className="flex items-center justify-end gap-3 border-b px-4 py-3 sm:px-8">
+              {displayName && (
+                <span
+                  className="min-w-0 truncate text-sm font-medium"
+                  dir="auto"
+                  title={displayName}
+                >
+                  {displayName}
+                </span>
+              )}
               <AccountMenu />
             </header>
             <main className="mx-auto grid max-w-6xl gap-6 px-4 pt-6 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:px-8 lg:pb-8">
               {saved && (
-                <div className="notes-notification fixed inset-x-4 z-40 mx-auto flex max-w-sm flex-wrap items-center gap-x-2 rounded-2xl border bg-card px-3 py-2 shadow-card lg:right-4 lg:bottom-4 lg:left-auto">
+                <div className="notes-notification fixed inset-x-4 z-40 mx-auto flex max-w-sm items-center justify-between gap-2 rounded-2xl border bg-card p-2 shadow-card lg:right-4 lg:bottom-4 lg:left-auto">
                   <span
                     role="status"
-                    className="min-w-0 flex-1 basis-36 wrap-anywhere"
+                    className="min-w-0 text-sm font-bold wrap-anywhere"
                   >
                     {saved.message}
                   </span>
-                  {saved.fromHome && (
-                    <Button
-                      variant="link"
-                      onClick={() => {
-                        changeSection("mine")
-                        setFocusNoteId(saved.id)
-                        setSaved(undefined)
-                      }}
-                    >
-                      Открыть в Моём
-                    </Button>
-                  )}
                   <Button
+                    type="button"
                     variant="ghost"
                     size="icon"
-                    className="size-11"
+                    className="relative size-4 rounded-full border-0 after:absolute after:-inset-2 after:content-['']"
                     aria-label="Закрыть уведомление"
                     onClick={() => setSaved(undefined)}
                   >
-                    <X />
+                    <X className="size-3" aria-hidden="true" />
                   </Button>
                 </div>
               )}
               <NotesView
-                key={`${section}-${version}`}
+                key={section}
                 section={section}
+                result={notes.result}
+                detailResult={
+                  !details.pending || details.result?.state === "ready"
+                    ? details.result
+                    : undefined
+                }
+                onRetryDetails={() => setDetailRevision((value) => value + 1)}
                 session={session}
                 onAdd={openDraft}
                 onEdit={openEdit}
-                selected={selected}
-                onSelect={setSelected}
-                focusNoteId={focusNoteId}
+                selected={paused ? null : selected}
+                onSelect={(id) => {
+                  setSelected(id)
+                  if (id) setDetailRevision((value) => value + 1)
+                }}
+                focusNoteId={blocking ? null : focusNoteId}
                 onNoteFocused={clearFocusNote}
                 pairStatus={pairStatus}
                 onPairChange={() => setPairRevision((value) => value + 1)}
                 onSectionChange={changeSection}
                 retrying={retrying}
                 onRetry={onRetry}
-                onLoaded={onLoaded}
               />
             </main>
           </div>
         </div>
-      )}
+      </div>
       {draft && (
         <AddNoteDialog
           note={draft.note}
           createShared={section === "shared"}
+          defaultSecret={section === "secret"}
           scheduleEnabled={draft.schedule}
-          canShare={Boolean(pairStatus?.pair?.hasPartner)}
           session={session}
           paused={paused}
           confirmSave={confirmSave}
@@ -1206,35 +1354,63 @@ function PrivateNotes({
           }
           onClose={() => setDraft(null)}
           onSaved={(note) => {
+            const target =
+              note.visibility === "shared"
+                ? "shared"
+                : note.isSecret
+                  ? "secret"
+                  : "mine"
             setSaved({
-              id: note.id,
-              fromHome: section === "home" && note.visibility !== "shared",
               message: draft.note
                 ? "Заметка обновлена"
-                : note.visibility === "shared"
+                : target === "shared"
                   ? "Заметка сохранена в Общем"
-                  : "Заметка сохранена в Моём",
+                  : target === "secret"
+                    ? "Заметка сохранена в Секретных"
+                    : "Заметка сохранена в Моём",
             })
-            if (section === "mine" || section === "shared")
-              setFocusNoteId(note.id)
+            if (section === target) setFocusNoteId(note.id)
             setDraft(null)
           }}
         />
       )}
+      {blocking && <RefreshOverlay />}
     </>
   )
 }
 
-type AppStatus = "checking" | "signed-out" | "signed-in" | "unavailable"
+type AppStatus =
+  | "checking"
+  | "signed-out"
+  | "signed-in"
+  | "unavailable"
+  | "reload-required"
 const expiredMessage = "Войдите снова, чтобы открыть свои заметки"
+
+async function fetchSessionView(signal?: AbortSignal) {
+  const response = await fetch("/api/auth/get-session", {
+    cache: "no-store",
+    signal,
+  })
+  if (!response.ok) throw new Error("SESSION_UNAVAILABLE")
+  const data: { signedIn?: unknown; sessionView?: unknown } =
+    await response.json()
+  if (data.signedIn === false) return null
+  if (
+    data.signedIn !== true ||
+    typeof data.sessionView !== "string" ||
+    !/^[A-Za-z0-9_-]{43}$/.test(data.sessionView)
+  ) {
+    throw new Error("SESSION_UNAVAILABLE")
+  }
+  return data.sessionView
+}
 
 export function NotesApplication({
   initialSessionView,
-  initialStep,
   initialMessage,
 }: {
   initialSessionView: string | null | undefined
-  initialStep: AccountStep
   initialMessage?: string
 }) {
   const [view, setView] = useState(initialSessionView ?? null)
@@ -1246,6 +1422,8 @@ export function NotesApplication({
         : "unavailable"
   )
   const [version, setVersion] = useState(0)
+  const [refreshing, setRefreshing] = useState(false)
+  const [pagePaused, setPagePaused] = useState(false)
   const [guest, setGuest] = useState(initialSessionView === null)
   const [expired, setExpired] = useState(false)
   const [retrying, setRetrying] = useState(false)
@@ -1253,8 +1431,12 @@ export function NotesApplication({
   const activeView = useRef(initialSessionView ?? null)
   const hadSession = useRef(Boolean(initialSessionView))
   const manualRetry = useRef(false)
+  const reloadRequired = useRef(false)
   const generation = useRef(0)
-  const check = useRef<AbortController | null>(null)
+  const check = useRef<{
+    controller: AbortController
+    promise: Promise<void>
+  } | null>(null)
 
   const getGeneration = useCallback(() => generation.current, [])
   const finishRetry = useCallback((success: boolean) => {
@@ -1268,92 +1450,128 @@ export function NotesApplication({
     )
   }, [])
 
+  const finishLoad = useCallback(
+    (loadedVersion: number, success: boolean) => {
+      if (generation.current !== loadedVersion) return
+      setRefreshing(false)
+      finishRetry(success)
+    },
+    [finishRetry]
+  )
+
   const checkSession = useCallback(
-    async (discard = false) => {
-      check.current?.abort()
+    (mode: "refresh" | "restart" = "refresh") => {
+      if (reloadRequired.current) return
+      if (mode === "refresh" && check.current) return check.current.promise
+      check.current?.controller.abort()
       const controller = new AbortController()
-      check.current = controller
       const started = ++generation.current
-      if (discard) {
-        activeView.current = null
-        setView(null)
-      }
       setStatus("checking")
-      try {
-        const response = await fetch("/api/auth/get-session", {
-          cache: "no-store",
-          signal: controller.signal,
-        })
-        if (!response.ok) throw new Error("SESSION_UNAVAILABLE")
-        const data: { signedIn?: unknown; sessionView?: unknown } =
-          await response.json()
-        if (started !== generation.current || controller.signal.aborted)
-          return undefined
-        if (data.signedIn === false) {
-          activeView.current = null
-          setView(null)
-          setExpired(hadSession.current)
-          setGuest(true)
-          setStatus("signed-out")
-          finishRetry(true)
-          return null
+      async function verify() {
+        try {
+          const checkedView = await fetchSessionView(controller.signal)
+          if (started !== generation.current || controller.signal.aborted)
+            return
+          if (checkedView === null) {
+            activeView.current = null
+            setView(null)
+            setExpired(hadSession.current)
+            setGuest(true)
+            setPagePaused(false)
+            setRefreshing(false)
+            setStatus("signed-out")
+            finishRetry(true)
+            return
+          }
+          setRefreshing(activeView.current === checkedView)
+          activeView.current = checkedView
+          hadSession.current = true
+          setGuest(false)
+          setView(checkedView)
+          setVersion(started)
+          setPagePaused(false)
+          setStatus("signed-in")
+        } catch {
+          if (started === generation.current && !controller.signal.aborted) {
+            setPagePaused(false)
+            setRefreshing(false)
+            setStatus("unavailable")
+            finishRetry(false)
+          }
         }
-        if (
-          data.signedIn !== true ||
-          typeof data.sessionView !== "string" ||
-          !/^[A-Za-z0-9_-]{43}$/.test(data.sessionView)
-        ) {
-          throw new Error("SESSION_UNAVAILABLE")
-        }
-        activeView.current = data.sessionView
-        hadSession.current = true
-        setGuest(false)
-        setView(data.sessionView)
-        setVersion((value) => value + 1)
-        setStatus("signed-in")
-        return data.sessionView
-      } catch {
-        if (started === generation.current && !controller.signal.aborted) {
-          setStatus("unavailable")
-          finishRetry(false)
-        }
-        return undefined
       }
+      const promise = verify().finally(() => {
+        if (check.current?.controller === controller) check.current = null
+      })
+      check.current = { controller, promise }
+      return promise
     },
     [finishRetry]
   )
 
   const onMismatch = useCallback(() => {
-    void checkSession(true)
-  }, [checkSession])
+    if (reloadRequired.current) return
+    reloadRequired.current = true
+    generation.current++
+    check.current?.controller.abort()
+    check.current = null
+    activeView.current = null
+    setView(null)
+    setPagePaused(false)
+    setRefreshing(false)
+    setStatus("reload-required")
+    finishRetry(false)
+    showSessionError("invalid")
+  }, [finishRetry])
+
+  async function confirmSave(expectedView: string) {
+    const started = generation.current
+    try {
+      const checkedView = await fetchSessionView()
+      if (started !== generation.current) return false
+      if (checkedView !== expectedView) {
+        onMismatch()
+        return false
+      }
+      setRefreshing(true)
+      setVersion(++generation.current)
+      return true
+    } catch {
+      return false
+    }
+  }
 
   useEffect(() => {
-    const refresh = () => {
-      if (document.visibilityState !== "hidden") void checkSession()
+    const restore = (event: PageTransitionEvent) => {
+      if (event.persisted) void checkSession()
     }
     const pause = () => {
       if (!activeView.current) return
       generation.current++
-      check.current?.abort()
-      flushSync(() => setStatus("checking"))
+      check.current?.controller.abort()
+      check.current = null
+      flushSync(() => {
+        setPagePaused(true)
+        setStatus("checking")
+      })
     }
     const channel =
       typeof BroadcastChannel === "undefined"
         ? null
         : new BroadcastChannel(sessionChannel)
     const onMessage = () => {
-      void checkSession()
+      if (activeView.current) setPagePaused(true)
+      void checkSession("restart")
     }
     channel?.addEventListener("message", onMessage)
-    window.addEventListener("focus", refresh)
-    window.addEventListener("pageshow", refresh)
+    window.addEventListener("pageshow", restore)
     window.addEventListener("pagehide", pause)
     return () => {
       channel?.close()
-      window.removeEventListener("focus", refresh)
-      window.removeEventListener("pageshow", refresh)
+      window.removeEventListener("pageshow", restore)
       window.removeEventListener("pagehide", pause)
-      check.current?.abort()
+      check.current?.controller.abort()
+      check.current = null
     }
   }, [checkSession])
 
@@ -1374,31 +1592,33 @@ export function NotesApplication({
         <PrivateNotes
           key={view}
           session={{ view, getGeneration, onMismatch }}
-          paused={status !== "signed-in"}
+          paused={pagePaused || status === "unavailable"}
+          checking={status === "checking"}
+          refreshing={refreshing}
           version={version}
           retrying={retrying}
           onRetry={retry}
-          onLoaded={finishRetry}
-          confirmSave={async () => {
-            const confirmation = checkSession()
-            const started = generation.current
-            return (
-              (await confirmation) === view && generation.current === started
-            )
-          }}
+          onLoaded={finishLoad}
+          confirmSave={() => confirmSave(view)}
         />
       )}
-      {status === "checking" && !retrying && <Loading />}
-      {(status === "unavailable" || (status === "checking" && retrying)) && (
+      {status === "checking" && (!view || pagePaused) && !retrying && (
+        <Loading />
+      )}
+      {(status === "unavailable" || (status === "checking" && !view && retrying)) && (
         <main className="mx-auto max-w-6xl p-4">
           <Unavailable retrying={retrying} onRetry={retry} />
+        </main>
+      )}
+      {status === "reload-required" && (
+        <main className="mx-auto max-w-6xl p-4">
+          <ReloadSession />
         </main>
       )}
       {guest && (
         <div hidden={status !== "signed-out"}>
           <AccountPanel
             key={expired ? "expired" : "guest"}
-            initialStep={expired ? "sign-in" : initialStep}
             initialMessage={expired ? expiredMessage : initialMessage}
           />
         </div>

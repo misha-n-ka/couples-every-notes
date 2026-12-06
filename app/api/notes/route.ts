@@ -25,16 +25,17 @@ export async function GET(request: Request) {
     if (
       view !== "home" &&
       view !== "mine" &&
+      view !== "secret" &&
       view !== "shared" &&
       view !== "events"
     ) {
       return json({ code: "INVALID_NOTE_VIEW" }, 400, sessionView)
     }
-    return json(
-      { notes: await listNotes(identity.userId, view) },
-      200,
-      identity.sessionView
-    )
+    const notes = await listNotes(identity.userId, view)
+    if (notes.length > 1000) {
+      return json({ code: "NOTE_LIST_LIMIT_EXCEEDED" }, 409, sessionView)
+    }
+    return json({ notes }, 200, identity.sessionView)
   } catch {
     return json({ code: "SERVICE_UNAVAILABLE" }, 503, sessionView)
   }
@@ -70,6 +71,11 @@ export async function POST(request: Request) {
   try {
     const result = await createNote(identity, input.value)
     if (result.status === 401) return json({ code: "AUTH_REQUIRED" }, 401)
+    if (result.status === 429) {
+      const response = json({ code: result.code }, 429, identity.sessionView)
+      response.headers.set("Retry-After", "60")
+      return response
+    }
     if (result.status === 409) {
       return json({ code: result.code }, 409, identity.sessionView)
     }

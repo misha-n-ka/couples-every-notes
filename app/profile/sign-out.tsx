@@ -5,8 +5,15 @@ import { LogOut } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { notifySessionChange } from "../account-panel"
+import { getSessionIssue, showSessionError } from "../session-error"
 
-export function ProfileSignOut({ sessionView }: { sessionView: string }) {
+export function ProfileSignOut({
+  sessionView,
+  onMismatch,
+}: {
+  sessionView: string
+  onMismatch: () => void
+}) {
   const [status, setStatus] = useState<"idle" | "busy" | "failed">("idle")
   const pending = useRef(false)
 
@@ -25,8 +32,15 @@ export function ProfileSignOut({ sessionView }: { sessionView: string }) {
         body: "{}",
         cache: "no-store",
       })
-      if (response.status === 401 || response.status === 409) {
-        window.location.replace("/?account=expired")
+      const sessionIssue = getSessionIssue(response, sessionView)
+      if (sessionIssue === "invalid") {
+        onMismatch()
+        return
+      }
+      if (sessionIssue === "unavailable") {
+        pending.current = false
+        setStatus("idle")
+        showSessionError(sessionIssue)
         return
       }
 

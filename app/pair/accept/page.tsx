@@ -4,8 +4,11 @@ import { useEffect, useRef, useState } from "react"
 import Link from "next/link"
 
 import { notifySessionChange } from "@/app/account-panel"
+import { getSessionIssue, showSessionError } from "@/app/session-error"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+
+const reopenInvitation = "Откройте исходную ссылку из письма ещё раз."
 
 export default function AcceptPairInvitationPage() {
   const [token, setToken] = useState<string | null>()
@@ -38,11 +41,15 @@ export default function AcceptPairInvitationPage() {
       const session = await fetch("/api/auth/get-session", {
         cache: "no-store",
       })
-      if (!session.ok) throw new Error("Session unavailable")
+      if (!session.ok) {
+        showSessionError("unavailable", reopenInvitation)
+        return
+      }
       const identity: { signedIn?: boolean; sessionView?: string } =
         await session.json()
       if (!identity.signedIn || !identity.sessionView) {
-        setMessage(
+        showSessionError(
+          "invalid",
           "Войдите с подтверждённым адресом, на который пришло приглашение."
         )
         return
@@ -57,7 +64,13 @@ export default function AcceptPairInvitationPage() {
         body: JSON.stringify({ token }),
         cache: "no-store",
       })
-      if (response.ok) {
+      const sessionIssue = getSessionIssue(response, identity.sessionView)
+      if (sessionIssue) {
+        showSessionError(sessionIssue, reopenInvitation)
+      } else if (
+        response.ok &&
+        response.headers.get("X-Session-View") === identity.sessionView
+      ) {
         setAccepted(true)
         setToken(null)
         notifySessionChange()
@@ -65,8 +78,6 @@ export default function AcceptPairInvitationPage() {
         setMessage(
           "Приглашение недоступно для этого аккаунта. Проверьте адрес входа или попросите новое приглашение."
         )
-      } else if (response.status === 401 || response.status === 409) {
-        setMessage("Сессия изменилась. Проверьте аккаунт и попробуйте снова.")
       } else {
         throw new Error("Invitation acceptance failed")
       }

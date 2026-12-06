@@ -17,7 +17,14 @@ import { useTheme } from "next-themes"
 import { useSyncExternalStore } from "react"
 import { cn } from "cn"
 
-import { Avatar, AvatarBadge, AvatarFallback, AvatarGroup, AvatarGroupCount, AvatarImage } from "@/components/ui/avatar"
+import {
+  Avatar,
+  AvatarBadge,
+  AvatarFallback,
+  AvatarGroup,
+  AvatarGroupCount,
+  AvatarImage,
+} from "@/components/ui/avatar"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -29,14 +36,60 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
-import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
-import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldLegend, FieldSeparator, FieldSet, FieldTitle, FieldContent } from "@/components/ui/field"
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty"
+import {
+  Field,
+  FieldDescription,
+  FieldError,
+  FieldGroup,
+  FieldLabel,
+  FieldLegend,
+  FieldSeparator,
+  FieldSet,
+  FieldTitle,
+  FieldContent,
+} from "@/components/ui/field"
+import {
+  Combobox,
+  ComboboxContent,
+  ComboboxEmpty,
+  ComboboxInput,
+  ComboboxItem,
+  ComboboxList,
+} from "@/components/ui/combobox"
 import { Input } from "@/components/ui/input"
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+  InputGroupText,
+} from "@/components/ui/input-group"
 import { Label } from "@/components/ui/label"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
-import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select"
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectSeparator,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
+import {
+  Progress,
+  ProgressLabel,
+  ProgressValue,
+} from "@/components/ui/progress"
 import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
@@ -69,7 +122,7 @@ function Row({ children }: { children: ReactNode }) {
   return <div className="flex flex-wrap items-center gap-3">{children}</div>
 }
 
-function ThemeSwitcher() {
+export function ThemeSwitcher() {
   const { theme, setTheme } = useTheme()
   const ready = useSyncExternalStore(
     () => () => {},
@@ -100,7 +153,10 @@ function ThemeSwitcher() {
 
 function PrimitivesSection() {
   return (
-    <Section title="Кнопки" description="Button: все варианты и размеры, состояния с иконками и disabled.">
+    <Section
+      title="Кнопки"
+      description="Button: все варианты и размеры, состояния с иконками и disabled."
+    >
       <Row>
         <Button>Основная</Button>
         <Button variant="outline">Outline</Button>
@@ -170,14 +226,18 @@ function CardsSection() {
         <Card size="sm">
           <CardHeader>
             <CardTitle>Компактная</CardTitle>
-            <CardDescription>size=&quot;sm&quot; — уменьшенные отступы</CardDescription>
+            <CardDescription>
+              size=&quot;sm&quot; — уменьшенные отступы
+            </CardDescription>
           </CardHeader>
           <CardContent>Текст внутри карточки.</CardContent>
         </Card>
         <Card interactive>
           <CardHeader>
             <CardTitle>Кликабельная</CardTitle>
-            <CardDescription>Наведи и нажми — видно hover и pressed</CardDescription>
+            <CardDescription>
+              Наведи и нажми — видно hover и pressed
+            </CardDescription>
           </CardHeader>
           <CardFooter className="justify-between text-muted-foreground">
             <span>Подъём на 2px</span>
@@ -188,9 +248,15 @@ function CardsSection() {
       <Card>
         <CardHeader>
           <CardTitle>Карточка с действием</CardTitle>
-          <CardDescription>CardAction в правом верхнем углу шапки</CardDescription>
+          <CardDescription>
+            CardAction в правом верхнем углу шапки
+          </CardDescription>
           <CardAction>
-            <Button size="icon-sm" variant="outline" aria-label="Редактировать заметку">
+            <Button
+              size="icon-sm"
+              variant="outline"
+              aria-label="Редактировать заметку"
+            >
               <Pencil aria-hidden="true" />
             </Button>
           </CardAction>
@@ -219,16 +285,26 @@ function FormSection() {
         <div className="grid gap-6 sm:grid-cols-2">
           <div className="flex flex-col gap-2">
             <Label htmlFor="review-email">Почта</Label>
-            <Input id="review-email" type="email" placeholder="name@example.com" />
+            <Input
+              id="review-email"
+              type="email"
+              placeholder="name@example.com"
+            />
           </div>
           <div className="flex flex-col gap-2">
             <Label htmlFor="review-disabled">Недоступное поле</Label>
-            <Input id="review-disabled" disabled defaultValue="Нельзя изменить" />
+            <Input
+              id="review-disabled"
+              disabled
+              defaultValue="Нельзя изменить"
+            />
           </div>
           <div className="flex flex-col gap-2">
             <Label htmlFor="review-invalid">Поле с ошибкой</Label>
             <Input id="review-invalid" aria-invalid defaultValue="не-почта" />
-            <p className="text-destructive text-sm">Введите адрес почты полностью.</p>
+            <p className="text-sm text-destructive">
+              Введите адрес почты полностью.
+            </p>
           </div>
           <div className="flex flex-col gap-2">
             <Label htmlFor="review-time">Время (ЧЧ:ММ)</Label>
@@ -236,9 +312,20 @@ function FormSection() {
           </div>
           <div className="flex flex-col gap-2 sm:col-span-2">
             <Label htmlFor="review-textarea">Описание</Label>
-            <Textarea id="review-textarea" placeholder="Растёт по содержимому (field-sizing: content)" />
-            <Textarea id="review-textarea-invalid" aria-invalid placeholder="Textarea с ошибкой" />
-            <Textarea id="review-textarea-disabled" disabled placeholder="Textarea недоступна" />
+            <Textarea
+              id="review-textarea"
+              placeholder="Растёт по содержимому (field-sizing: content)"
+            />
+            <Textarea
+              id="review-textarea-invalid"
+              aria-invalid
+              placeholder="Textarea с ошибкой"
+            />
+            <Textarea
+              id="review-textarea-disabled"
+              disabled
+              placeholder="Textarea недоступна"
+            />
           </div>
           <div className="flex flex-col gap-2">
             <Label htmlFor="review-category">Категория</Label>
@@ -266,7 +353,9 @@ function FormSection() {
           <FieldGroup>
             <Field>
               <FieldLabel htmlFor="review-field-title">Название</FieldLabel>
-              <FieldDescription>Показывается в календаре и на карточке.</FieldDescription>
+              <FieldDescription>
+                Показывается в календаре и на карточке.
+              </FieldDescription>
               <Input id="review-field-title" defaultValue="Поход в кино" />
               <FieldError>Название не может быть пустым.</FieldError>
             </Field>
@@ -278,14 +367,19 @@ function FormSection() {
             <Field orientation="responsive">
               <FieldContent>
                 <FieldTitle>Весь день</FieldTitle>
-                <FieldDescription>Событие без времени начала и конца.</FieldDescription>
+                <FieldDescription>
+                  Событие без времени начала и конца.
+                </FieldDescription>
               </FieldContent>
               <Switch defaultChecked aria-label="Весь день" />
             </Field>
           </FieldGroup>
         </FieldSet>
       </Section>
-      <Section title="Select" description="Select: группы, подписи, разделитель, недоступный элемент.">
+      <Section
+        title="Select"
+        description="Select: группы, подписи, разделитель, недоступный элемент."
+      >
         <Select items={selectItems} defaultValue="food">
           <SelectTrigger className="w-56">
             <SelectValue />
@@ -328,24 +422,94 @@ function FormSection() {
           </Select>
         </Row>
       </Section>
-      <Section title="RadioGroup и Switch" description="Выбор одного значения и переключатели.">
+      <Section
+        title="Combobox"
+        description="Combobox: выбор с поиском по списку. Отличается от Select полем ввода для фильтрации — подходит для длинных списков."
+      >
+        <div className="grid gap-6 sm:grid-cols-2">
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="review-combobox">Тема заметки</Label>
+            <Combobox items={comboboxItems}>
+              <ComboboxInput
+                id="review-combobox"
+                placeholder="Начните вводить…"
+              />
+              <ComboboxContent>
+                <ComboboxEmpty>Ничего не найдено.</ComboboxEmpty>
+                <ComboboxList>
+                  {(item: string) => (
+                    <ComboboxItem key={item} value={item}>
+                      {item}
+                    </ComboboxItem>
+                  )}
+                </ComboboxList>
+              </ComboboxContent>
+            </Combobox>
+          </div>
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="review-combobox-disabled">Недоступный</Label>
+            <Combobox items={comboboxItems}>
+              <ComboboxInput
+                id="review-combobox-disabled"
+                placeholder="Начните вводить…"
+                disabled
+              />
+              <ComboboxContent>
+                <ComboboxEmpty>Ничего не найдено.</ComboboxEmpty>
+                <ComboboxList>
+                  {(item: string) => (
+                    <ComboboxItem key={item} value={item}>
+                      {item}
+                    </ComboboxItem>
+                  )}
+                </ComboboxList>
+              </ComboboxContent>
+            </Combobox>
+          </div>
+        </div>
+      </Section>
+      <Section
+        title="InputGroup"
+        description="InputGroup: поле с аддонами — иконка, текст и кнопка внутри контейнера поля."
+      >
+        <div className="grid gap-6 sm:grid-cols-2">
+          <InputGroup className="max-w-xs">
+            <InputGroupAddon align="inline-start">
+              <CalendarIcon aria-hidden="true" />
+            </InputGroupAddon>
+            <InputGroupInput placeholder="Дата события" />
+          </InputGroup>
+          <InputGroup className="max-w-xs">
+            <InputGroupInput placeholder="Заметка партнёру" />
+            <InputGroupAddon align="inline-end">
+              <InputGroupText>0/140</InputGroupText>
+            </InputGroupAddon>
+          </InputGroup>
+        </div>
+      </Section>
+      <Section
+        title="RadioGroup и Switch"
+        description="Выбор одного значения и переключатели."
+      >
         <div className="grid gap-6 sm:grid-cols-2">
           <RadioGroup defaultValue="shared" aria-label="Пространство записи">
             {[
               { value: "personal", label: "Личная" },
               { value: "shared", label: "Общая" },
-              { value: "partner", label: "Доступна партнёру", disabled: true },
-            ].map(({ value, label, disabled }) => (
-              <label key={value} className="flex min-h-9 cursor-pointer items-center gap-3 rounded-xl px-3 hover:bg-muted">
-                <RadioGroupItem value={value} disabled={disabled} />
+            ].map(({ value, label }) => (
+              <label
+                key={value}
+                className="flex min-h-9 cursor-pointer items-center gap-3 rounded-xl px-3 hover:bg-muted"
+              >
+                <RadioGroupItem value={value} />
                 {label}
               </label>
             ))}
           </RadioGroup>
           <div className="flex flex-col gap-4">
             <label className="flex items-center gap-3">
-              <Switch defaultChecked aria-label="Разрешить просмотр партнёру" />
-              <span className="text-sm">Разрешить просмотр партнёру</span>
+              <Switch defaultChecked aria-label="Секретная заметка" />
+              <span className="text-sm">Секретная заметка</span>
             </label>
             <label className="flex items-center gap-3">
               <Switch aria-label="Уведомления" />
@@ -356,7 +520,11 @@ function FormSection() {
               <span className="text-sm text-muted-foreground">Недоступный</span>
             </label>
             <label className="flex items-center gap-3">
-              <Switch size="sm" defaultChecked aria-label="Маленький переключатель" />
+              <Switch
+                size="sm"
+                defaultChecked
+                aria-label="Маленький переключатель"
+              />
               <span className="text-sm">Маленький (sm)</span>
             </label>
           </div>
@@ -372,6 +540,9 @@ const categoryItems = [
   { value: "hobby", label: "Хобби" },
 ]
 
+// Строковые элементы для Combobox: официальный сценарий из примеров Base UI Combobox.
+const comboboxItems = categoryItems.map(({ label }) => label)
+
 const selectItems = [
   ...categoryItems,
   { value: "films", label: "Фильмы и сериалы" },
@@ -380,7 +551,10 @@ const selectItems = [
 
 function TabsSection() {
   return (
-    <Section title="Табы" description="Tabs: вариант по умолчанию и line, вертикальная ориентация.">
+    <Section
+      title="Табы"
+      description="Tabs: вариант по умолчанию и line, вертикальная ориентация."
+    >
       <Tabs defaultValue="my">
         <TabsList>
           <TabsTrigger value="my">Моё</TabsTrigger>
@@ -414,7 +588,10 @@ function TabsSection() {
 
 function AvatarSection() {
   return (
-    <Section title="Аватары" description="Avatar: размеры, изображение, заглушка, бейдж и группа.">
+    <Section
+      title="Аватары"
+      description="Avatar: размеры, изображение, заглушка, бейдж и группа."
+    >
       <Row>
         <Avatar size="sm">
           <AvatarFallback>МК</AvatarFallback>
@@ -474,6 +651,20 @@ function FeedbackSection() {
         </div>
       </Section>
       <Section
+        title="Progress"
+        description="Progress: детерминированное и неопределённое состояние, с подписью и значением."
+      >
+        <div className="flex w-full max-w-sm flex-col gap-4">
+          <Progress value={25}>
+            <ProgressLabel>Загрузка</ProgressLabel>
+            <ProgressValue />
+          </Progress>
+          <Progress value={70} />
+          {/* value={null} — неопределённое состояние (индикатор «ползёт» без процента) */}
+          <Progress value={null} />
+        </div>
+      </Section>
+      <Section
         title="Empty"
         description="Состояние «Сервер недоступен» по контракту дизайн-системы: заголовок, пояснение и кнопка обновления."
       >
@@ -484,7 +675,8 @@ function FeedbackSection() {
             </EmptyMedia>
             <EmptyTitle>Сервер недоступен</EmptyTitle>
             <EmptyDescription>
-              Проверьте соединение и попробуйте обновить. Данные появятся после успешного ответа.
+              Проверьте соединение и попробуйте обновить. Данные появятся после
+              успешного ответа.
             </EmptyDescription>
           </EmptyHeader>
           <EmptyContent>
@@ -517,7 +709,7 @@ function FeedbackSection() {
           <span className="inline-flex items-center gap-1 rounded-[var(--radius-pill)] bg-action-primary px-2 py-0.5 text-xs font-medium text-text-on-primary">
             <UsersIcon className="size-3" /> Общая
           </span>
-          <span className="inline-flex items-center gap-1 rounded-[var(--radius-pill)] bg-surface-accent px-2 py-0.5 text-xs font-medium text-text-on-accent">
+          <span className="text-text-on-accent inline-flex items-center gap-1 rounded-[var(--radius-pill)] bg-surface-accent px-2 py-0.5 text-xs font-medium">
             <EyeIcon className="size-3" /> Доступна партнёру
           </span>
           <span className="inline-flex items-center gap-1 rounded-[var(--radius-pill)] bg-text-primary px-2 py-0.5 text-xs font-medium text-surface-app">
@@ -548,7 +740,10 @@ function FeedbackSection() {
           ))}
         </Row>
       </Section>
-      <Section title="Separator" description="Горизонтальный и вертикальный разделитель.">
+      <Section
+        title="Separator"
+        description="Горизонтальный и вертикальный разделитель."
+      >
         <div className="flex w-full flex-col gap-4">
           <span className="text-sm">Выше разделителя</span>
           <Separator />
@@ -571,8 +766,9 @@ export function DesignReview() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-2xl font-medium">Design Review</h1>
-            <p className="text-muted-foreground text-sm">
-              Все компоненты дизайн-системы. Переключите тему, чтобы проверить обе палитры.
+            <p className="text-sm text-muted-foreground">
+              Все компоненты дизайн-системы. Переключите тему, чтобы проверить
+              обе палитры.
             </p>
           </div>
           <ThemeSwitcher />
@@ -591,7 +787,7 @@ export function DesignReview() {
       <DesignReviewOverlays />
       <DesignReviewSidebar />
 
-      <footer className="text-muted-foreground pb-8 text-center text-xs">
+      <footer className="pb-8 text-center text-xs text-muted-foreground">
         Страница только для design review: без авторизации и запросов к бэкенду.
       </footer>
     </div>

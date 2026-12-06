@@ -15,9 +15,13 @@ import {
 } from "lucide-react"
 
 const toast = ToastPrimitive.createToastManager()
+const toastTimeout = 4000
 
-function ToastProvider({ ...props }: ToastPrimitive.Provider.Props) {
-  return <ToastPrimitive.Provider {...props} />
+function ToastProvider({
+  timeout = toastTimeout,
+  ...props
+}: ToastPrimitive.Provider.Props) {
+  return <ToastPrimitive.Provider timeout={timeout} {...props} />
 }
 
 function ToastPortal({ ...props }: ToastPrimitive.Portal.Props) {
@@ -224,6 +228,7 @@ export {
   ToastTitle,
   ToastViewport,
   createToastManager,
+  toastTimeout,
   toast,
   useToastManager,
 }

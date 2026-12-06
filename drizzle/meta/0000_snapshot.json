@@ -1,5 +1,5 @@
 {
-  "id": "3d80b7bb-ceb1-4618-ba0e-c8f88e5878a2",
+  "id": "f22d3012-15db-4fab-bebd-b6f93e5dce84",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -143,12 +143,25 @@
           "primaryKey": false,
           "notNull": true
         },
+        "pair_id": {
+          "name": "pair_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "visibility": {
           "name": "visibility",
           "type": "text",
           "primaryKey": false,
           "notNull": true,
           "default": "'private'"
+        },
+        "is_secret": {
+          "name": "is_secret",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
         },
         "title": {
           "name": "title",
@@ -168,6 +181,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "schedule": {
+          "name": "schedule",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -182,7 +201,23 @@
           "notNull": true
         }
       },
-      "indexes": {},
+      "indexes": {
+        "note_pair_id_idx": {
+          "name": "note_pair_id_idx",
+          "columns": [
+            {
+              "expression": "pair_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {
         "note_author_profile_id_profile_id_fk": {
           "name": "note_author_profile_id_profile_id_fk",
@@ -190,6 +225,19 @@
           "tableTo": "profile",
           "columnsFrom": [
             "author_profile_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "note_pair_id_pair_id_fk": {
+          "name": "note_pair_id_pair_id_fk",
+          "tableFrom": "note",
+          "tableTo": "pair",
+          "columnsFrom": [
+            "pair_id"
           ],
           "columnsTo": [
             "id"
@@ -211,9 +259,151 @@
       },
       "policies": {},
       "checkConstraints": {
-        "note_private_visibility_check": {
-          "name": "note_private_visibility_check",
-          "value": "\"note\".\"visibility\" = 'private'"
+        "note_visibility_check": {
+          "name": "note_visibility_check",
+          "value": "(\"note\".\"visibility\" = 'private' AND \"note\".\"pair_id\" IS NULL) OR\n          (\"note\".\"visibility\" = 'shared' AND \"note\".\"pair_id\" IS NOT NULL AND NOT \"note\".\"is_secret\")"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.pair_invitation": {
+      "name": "pair_invitation",
+      "schema": "",
+      "columns": {
+        "pair_id": {
+          "name": "pair_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "email": {
+          "name": "email",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "token_hash": {
+          "name": "token_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "pair_invitation_pair_id_pair_id_fk": {
+          "name": "pair_invitation_pair_id_pair_id_fk",
+          "tableFrom": "pair_invitation",
+          "tableTo": "pair",
+          "columnsFrom": [
+            "pair_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "pair_invitation_token_hash_unique": {
+          "name": "pair_invitation_token_hash_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "token_hash"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.pair": {
+      "name": "pair",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "singleton": {
+          "name": "singleton",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "owner_profile_id": {
+          "name": "owner_profile_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "partner_profile_id": {
+          "name": "partner_profile_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "pair_owner_profile_id_profile_id_fk": {
+          "name": "pair_owner_profile_id_profile_id_fk",
+          "tableFrom": "pair",
+          "tableTo": "profile",
+          "columnsFrom": [
+            "owner_profile_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "pair_partner_profile_id_profile_id_fk": {
+          "name": "pair_partner_profile_id_profile_id_fk",
+          "tableFrom": "pair",
+          "tableTo": "profile",
+          "columnsFrom": [
+            "partner_profile_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "pair_singleton_unique": {
+          "name": "pair_singleton_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "singleton"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "pair_singleton_check": {
+          "name": "pair_singleton_check",
+          "value": "\"pair\".\"singleton\""
+        },
+        "pair_distinct_profiles_check": {
+          "name": "pair_distinct_profiles_check",
+          "value": "\"pair\".\"owner_profile_id\" <> \"pair\".\"partner_profile_id\""
         }
       },
       "isRLSEnabled": false

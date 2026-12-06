@@ -1,0 +1,4 @@
+name = "worker"
+description = "Implements and fixes application code."
+model = "gpt-6.1-terra"
+developer_instructions = "Implement the assigned change within the specified files. Preserve concurrent edits, follow the project's AGENTS.md, and report the changes and checks."

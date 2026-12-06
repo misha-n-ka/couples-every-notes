@@ -189,6 +189,14 @@ body {
   overflow-wrap: anywhere;
 }
 
+/* The inline password-visibility toggle lives inside the input: exempt it from
+   the phase-two touch-target floor so its hover is a small circle around the
+   icon, not a full-height strip. */
+.phase-two-controls [data-slot="button"].password-eye {
+  min-width: 0;
+  min-height: 0;
+}
+
 .phase-two-controls [data-slot="button"][aria-disabled="true"] {
   opacity: 0.5;
 }
@@ -205,6 +213,11 @@ body {
 
 .phase-two-controls .notes-navigation [data-slot="button"]:not([aria-current]) {
   font-weight: 400;
+}
+
+html:has([data-slot="notes-refresh"][open]) {
+  overflow: hidden;
+  scrollbar-gutter: stable;
 }
 
 @media (width < 64rem) {

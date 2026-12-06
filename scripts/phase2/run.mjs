@@ -55,10 +55,14 @@ function validate(env, target) {
 
   const expected = {
     BETTER_AUTH_URL: `http://${host}:${target.appPort}`,
-    SMTP_HOST: host,
-    SMTP_PORT: target.smtpPort,
-    SMTP_MODE: "mailpit",
-    MAILPIT_URL: `http://${host}:${target.mailPort}`,
+    ...(target === test
+      ? {
+          SMTP_HOST: host,
+          SMTP_PORT: target.smtpPort,
+          SMTP_MODE: "mailpit",
+          MAILPIT_URL: `http://${host}:${target.mailPort}`,
+        }
+      : {}),
   }
   for (const [key, value] of Object.entries(expected)) {
     if (env[key] !== value)
@@ -76,7 +80,15 @@ function validate(env, target) {
     DATABASE_URL: dsn,
     BETTER_AUTH_SECRET: secret,
     PAIR_OWNER_EMAIL: env.PAIR_OWNER_EMAIL?.trim() ?? "",
-    SMTP_FROM: required(env, "SMTP_FROM"),
+    YANDEX_CLIENT_ID: env.YANDEX_CLIENT_ID?.trim() ?? "",
+    YANDEX_CLIENT_SECRET: env.YANDEX_CLIENT_SECRET?.trim() ?? "",
+    SMTP_HOST: env.SMTP_HOST?.trim() ?? "",
+    SMTP_PORT: env.SMTP_PORT?.trim() ?? "",
+    SMTP_MODE: env.SMTP_MODE?.trim() ?? "",
+    SMTP_FROM:
+      target === test
+        ? required(env, "SMTP_FROM")
+        : (env.SMTP_FROM?.trim() ?? ""),
     SMTP_USER: "",
     SMTP_PASSWORD: "",
   }

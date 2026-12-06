@@ -9,16 +9,20 @@ import { Input } from "@/components/ui/input"
 
 import type { PairStatus } from "@/lib/server/pair"
 
+import { getSessionIssue, showSessionError } from "./session-error"
+
 export type { PairStatus }
 
 export function PairControls({
   status,
   sessionView,
+  getGeneration,
   onChange,
   onMismatch,
 }: {
   status: PairStatus
   sessionView: string
+  getGeneration: () => number
   onChange: () => void
   onMismatch: () => void
 }) {
@@ -33,6 +37,7 @@ export function PairControls({
     pending.current = true
     setBusy(true)
     setMessage(undefined)
+    const started = getGeneration()
 
     try {
       const response = await fetch("/api/pair/invite", {
@@ -44,18 +49,20 @@ export function PairControls({
         body: JSON.stringify({ email }),
         cache: "no-store",
       })
-      const result: { code?: string } = await response.json()
-      const view = response.headers.get("X-Session-View")
-      if (
-        response.status === 401 ||
-        result.code === "SESSION_CHANGED" ||
-        (view && view !== sessionView)
-      ) {
+      if (getGeneration() !== started) return
+      const sessionIssue = getSessionIssue(response, sessionView)
+      if (sessionIssue === "invalid") {
         onMismatch()
         return
       }
+      if (sessionIssue === "unavailable") {
+        showSessionError(sessionIssue)
+        return
+      }
+      const result: { code?: string } = await response.json()
+      if (getGeneration() !== started) return
 
-      if (response.ok) {
+      if (response.ok && response.headers.get("X-Session-View") === sessionView) {
         setMessage({
           ok: true,
           text: "Запрос принят. Ссылка из письма действует 24 часа.",
@@ -72,10 +79,12 @@ export function PairControls({
         })
       }
     } catch {
-      setMessage({
-        ok: false,
-        text: "Не удалось связаться с сервером. Попробуйте снова.",
-      })
+      if (getGeneration() === started) {
+        setMessage({
+          ok: false,
+          text: "Не удалось связаться с сервером. Проверьте, пришло ли приглашение, прежде чем отправлять его повторно.",
+        })
+      }
     } finally {
       pending.current = false
       setBusy(false)

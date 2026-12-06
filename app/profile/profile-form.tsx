@@ -1,28 +1,26 @@
 "use client"
 
-import { useEffect, useRef, useState, type FormEvent } from "react"
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { flushSync } from "react-dom"
 
 import { Button } from "@/components/ui/button"
 import { Field, FieldError, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
+import { Skeleton } from "@/components/ui/skeleton"
 import { displayNameLimit, normalizeDisplayName } from "@/lib/display-name"
-import { sessionChannel } from "../account-panel"
+import { sessionChannel, YandexSignIn } from "../account-panel"
+import {
+  getSessionIssue,
+  ReloadSession,
+  showSessionError,
+} from "../session-error"
+import { ProfileSignOut } from "./sign-out"
 
 const endpoint = "/api/profile"
 const invalidName = `Введите имя длиной до ${displayNameLimit} символов`
 
 async function readName(response: Response, sessionView: string) {
-  const currentView = response.headers.get("X-Session-View")
-  if (
-    response.status === 401 ||
-    response.status === 409 ||
-    (currentView && currentView !== sessionView)
-  ) {
-    window.location.replace("/?account=expired")
-    return null
-  }
-  if (!response.ok || currentView !== sessionView)
+  if (!response.ok || response.headers.get("X-Session-View") !== sessionView)
     throw new Error("PROFILE_UNAVAILABLE")
 
   const result: { name?: unknown } = await response.json()
@@ -31,6 +29,29 @@ async function readName(response: Response, sessionView: string) {
 }
 
 export function ProfileForm({ sessionView }: { sessionView: string }) {
+  const [reloadRequired, setReloadRequired] = useState(false)
+  const onMismatch = useCallback(() => {
+    setReloadRequired(true)
+    showSessionError("invalid")
+  }, [])
+  if (reloadRequired) return <ReloadSession />
+
+  return (
+    <div className="grid gap-6">
+      <DisplayNameForm sessionView={sessionView} onMismatch={onMismatch} />
+      <YandexSignIn sessionView={sessionView} />
+      <ProfileSignOut sessionView={sessionView} onMismatch={onMismatch} />
+    </div>
+  )
+}
+
+function DisplayNameForm({
+  sessionView,
+  onMismatch,
+}: {
+  sessionView: string
+  onMismatch: () => void
+}) {
   const [loadState, setLoadState] = useState<"loading" | "ready" | "failed">(
     "loading"
   )
@@ -58,13 +79,12 @@ export function ProfileForm({ sessionView }: { sessionView: string }) {
           signal: controller.signal,
         })
         if (controller.signal.aborted || generation.current !== started) return
-        const currentName = await readName(response, sessionView)
-        if (
-          currentName === null ||
-          controller.signal.aborted ||
-          generation.current !== started
-        )
+        if (getSessionIssue(response, sessionView) === "invalid") {
+          onMismatch()
           return
+        }
+        const currentName = await readName(response, sessionView)
+        if (controller.signal.aborted || generation.current !== started) return
 
         setSavedName(currentName)
         setName((draft) => draft ?? currentName)
@@ -78,6 +98,10 @@ export function ProfileForm({ sessionView }: { sessionView: string }) {
     function recheck() {
       setLoadState("loading")
       void load()
+    }
+
+    function restore(event: PageTransitionEvent) {
+      if (event.persisted) recheck()
     }
 
     function invalidate() {
@@ -96,17 +120,15 @@ export function ProfileForm({ sessionView }: { sessionView: string }) {
         ? null
         : new BroadcastChannel(sessionChannel)
     channel?.addEventListener("message", recheck)
-    window.addEventListener("focus", recheck)
-    window.addEventListener("pageshow", recheck)
+    window.addEventListener("pageshow", restore)
     window.addEventListener("pagehide", hide)
     return () => {
       invalidate()
       channel?.close()
-      window.removeEventListener("focus", recheck)
-      window.removeEventListener("pageshow", recheck)
+      window.removeEventListener("pageshow", restore)
       window.removeEventListener("pagehide", hide)
     }
-  }, [sessionView, loadAttempt])
+  }, [sessionView, loadAttempt, onMismatch])
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -135,8 +157,17 @@ export function ProfileForm({ sessionView }: { sessionView: string }) {
         cache: "no-store",
       })
       if (started !== generation.current) return
+      const sessionIssue = getSessionIssue(response, sessionView)
+      if (sessionIssue === "invalid") {
+        onMismatch()
+        return
+      }
+      if (sessionIssue === "unavailable") {
+        showSessionError(sessionIssue)
+        return
+      }
       const updated = await readName(response, sessionView)
-      if (updated === null || started !== generation.current) return
+      if (started !== generation.current) return
 
       setSavedName(updated)
       setName(updated)
@@ -149,7 +180,17 @@ export function ProfileForm({ sessionView }: { sessionView: string }) {
     }
   }
 
-  if (loadState === "loading") return <p role="status">Загружаем профиль…</p>
+  if (loadState === "loading") {
+    return (
+      <div role="status" className="grid gap-4" aria-label="Загружаем профиль…">
+        <div className="grid gap-2">
+          <Skeleton className="h-4 w-40" />
+          <Skeleton className="h-8 w-full max-w-xs rounded-2xl" />
+        </div>
+        <Skeleton className="h-8 w-36 rounded-xl" />
+      </div>
+    )
+  }
   if (loadState === "failed") {
     return (
       <div className="grid gap-3">

@@ -1,10 +1,11 @@
 import "server-only"
 
-import { createHash, createHmac } from "node:crypto"
+import { createHmac } from "node:crypto"
 import { isIP } from "node:net"
 import { drizzleAdapter } from "@better-auth/drizzle-adapter"
 import { betterAuth } from "better-auth"
-import { and, eq, sql } from "drizzle-orm"
+import { genericOAuth, yandex } from "better-auth/plugins/generic-oauth"
+import { and, eq } from "drizzle-orm"
 import { drizzle } from "drizzle-orm/node-postgres"
 import { after } from "next/server"
 import { createTransport } from "nodemailer"
@@ -34,7 +35,7 @@ const loopbackOrigin = ["127.0.0.1", "localhost", "[::1]"].includes(
 )
 const trustedIpHeader = loopbackOrigin
   ? null
-  : required("AUTH_TRUSTED_IP_HEADER").trim().toLowerCase()
+  : (process.env.AUTH_TRUSTED_IP_HEADER?.trim() || "x-real-ip").toLowerCase()
 if (
   trustedIpHeader &&
   (!/^x-[a-z0-9-]+$/.test(trustedIpHeader) ||
@@ -62,77 +63,39 @@ const pool = new Pool(poolOptions)
 pool.on("error", () => console.error("DATABASE_POOL_ERROR"))
 export const db = drizzle({ client: pool, schema })
 
-// Lock holders must leave the auth pool available to complete their operations.
-const passwordPool = new Pool({ ...poolOptions, max: 2 })
-passwordPool.on("error", () => console.error("DATABASE_POOL_ERROR"))
-const passwordLocks = drizzle({ client: passwordPool })
-
-export async function withPasswordOperation(
-  credential: { email: string } | { resetToken: string },
-  run: () => Promise<Response>
-) {
-  const [owner] =
-    "email" in credential
-      ? await db
-          .select({ id: schema.user.id })
-          .from(schema.user)
-          .where(eq(schema.user.email, credential.email))
-          .limit(1)
-      : await db
-          .select({ id: schema.verification.value })
-          .from(schema.verification)
-          .where(
-            eq(
-              schema.verification.identifier,
-              createHash("sha256")
-                .update(`reset-password:${credential.resetToken}`)
-                .digest("base64url")
-            )
-          )
-          .limit(1)
-
-  if (!owner) return run()
-  return passwordLocks.transaction(async (transaction) => {
-    const key = `couples:password:${owner.id}`
-    await transaction.execute(
-      sql`select pg_advisory_xact_lock(hashtextextended(${key}, 0))`
-    )
-    return run()
-  })
-}
-
-const smtpMode = required("SMTP_MODE")
-const smtpHost = required("SMTP_HOST")
-const smtpPort = Number(required("SMTP_PORT"))
-const smtpFrom = required("SMTP_FROM")
-if (
-  !["mailpit", "smtps", "starttls"].includes(smtpMode) ||
-  !Number.isInteger(smtpPort) ||
-  smtpPort < 1 ||
-  smtpPort > 65535 ||
-  (smtpMode === "mailpit" && smtpHost !== "127.0.0.1")
-) {
-  throw new Error("Invalid SMTP configuration")
-}
-const mailpit = smtpMode === "mailpit"
-const smtp = createTransport({
-  host: smtpHost,
-  port: smtpPort,
-  secure: smtpMode === "smtps",
-  requireTLS: smtpMode === "starttls",
-  ignoreTLS: mailpit,
-  tls: { rejectUnauthorized: true },
-  auth: mailpit
-    ? undefined
-    : { user: required("SMTP_USER"), pass: required("SMTP_PASSWORD") },
-  connectionTimeout: 3000,
-  greetingTimeout: 3000,
-  socketTimeout: 5000,
-})
-
+// Invitations still use SMTP. Signing in through Yandex does not require mail.
 export function scheduleAccountMail(to: string, subject: string, text: string) {
   after(async () => {
     try {
+      const smtpMode = required("SMTP_MODE")
+      const smtpHost = required("SMTP_HOST")
+      const smtpPort = Number(required("SMTP_PORT"))
+      const smtpFrom = required("SMTP_FROM")
+      if (
+        !["mailpit", "smtps", "starttls"].includes(smtpMode) ||
+        !Number.isInteger(smtpPort) ||
+        smtpPort < 1 ||
+        smtpPort > 65535 ||
+        (smtpMode === "mailpit" && smtpHost !== "127.0.0.1")
+      ) {
+        throw new Error("Invalid SMTP configuration")
+      }
+      const mailpit = smtpMode === "mailpit"
+      const smtp = createTransport({
+        host: smtpHost,
+        port: smtpPort,
+        secure: smtpMode === "smtps",
+        requireTLS: smtpMode === "starttls",
+        ignoreTLS: mailpit,
+        tls: { rejectUnauthorized: true },
+        auth: mailpit
+          ? undefined
+          : { user: required("SMTP_USER"), pass: required("SMTP_PASSWORD") },
+        connectionTimeout: 3000,
+        greetingTimeout: 3000,
+        socketTimeout: 5000,
+      })
+
       await smtp.sendMail({ from: smtpFrom, to, subject, text })
     } catch {
       console.error("AUTH_MAIL_DELIVERY_FAILED")
@@ -141,69 +104,36 @@ export function scheduleAccountMail(to: string, subject: string, text: string) {
   return Promise.resolve()
 }
 
-const databaseTarget = URL.parse(databaseUrl)
-const localTest =
-  process.env.PHASE2_TEST === "1" &&
-  authOrigin === "http://127.0.0.1:3100" &&
-  databaseTarget !== null &&
-  ["postgres:", "postgresql:"].includes(databaseTarget.protocol) &&
-  databaseTarget.hostname === "127.0.0.1" &&
-  databaseTarget.port === "55432" &&
-  databaseTarget.username === "couples_test" &&
-  databaseTarget.pathname === "/couples_test" &&
-  !/[?#\s]/u.test(databaseUrl)
-const testRate = { window: 60, max: 120 }
-
 export const auth = betterAuth({
   baseURL: authOrigin,
   secret,
   trustedOrigins: [authOrigin],
   database: drizzleAdapter(db, { provider: "pg", schema, transaction: true }),
-  emailAndPassword: {
-    enabled: true,
-    requireEmailVerification: true,
-    autoSignIn: false,
-    minPasswordLength: 12,
-    maxPasswordLength: 128,
-    revokeSessionsOnPasswordReset: true,
-    resetPasswordTokenExpiresIn: 3600,
-    sendResetPassword: ({ user, url }) =>
-      scheduleAccountMail(
-        user.email,
-        "Восстановление пароля",
-        `Установите новый пароль по ссылке:\n\n${url}`
-      ),
+  plugins: [
+    genericOAuth({
+      config: [
+        yandex({
+          clientId: required("YANDEX_CLIENT_ID"),
+          clientSecret: required("YANDEX_CLIENT_SECRET"),
+          scopes: ["login:info", "login:email"],
+        }),
+      ],
+    }),
+  ],
+  account: {
+    encryptOAuthTokens: true,
+    accountLinking: {
+      enabled: true,
+      disableImplicitLinking: true,
+      trustedProviders: ["yandex"],
+    },
   },
-  emailVerification: {
-    sendOnSignUp: true,
-    autoSignInAfterVerification: false,
-    expiresIn: localTest ? 15 : 3600,
-    sendVerificationEmail: ({ user, url }) =>
-      scheduleAccountMail(
-        user.email,
-        "Подтверждение электронной почты",
-        `Подтвердите адрес электронной почты по ссылке:\n\n${url}`
-      ),
-  },
-  verification: { storeIdentifier: "hashed" },
   session: { cookieCache: { enabled: false }, disableSessionRefresh: true },
   advanced: {
     useSecureCookies: baseUrl.protocol === "https:",
     ipAddress: { ipAddressHeaders: [authClientIpHeader] },
   },
-  rateLimit: {
-    enabled: true,
-    customRules: localTest
-      ? {
-          "/sign-up/email": testRate,
-          "/sign-in/email": testRate,
-          "/sign-out": testRate,
-          "/send-verification-email": testRate,
-          "/request-password-reset": testRate,
-          "/reset-password": testRate,
-        }
-      : undefined,
-  },
+  rateLimit: { enabled: true },
   logger: {
     level: "error",
     log: () => console.error("AUTH_LIBRARY_ERROR"),
@@ -212,17 +142,30 @@ export const auth = betterAuth({
 
 export async function getVerifiedSession(headers: Headers) {
   const session = await auth.api.getSession({ headers })
+  const [yandexAccount] = session
+    ? await db
+        .select({ id: schema.account.id })
+        .from(schema.account)
+        .where(
+          and(
+            eq(schema.account.userId, session.user.id),
+            eq(schema.account.providerId, "yandex")
+          )
+        )
+        .limit(1)
+    : []
   return {
-    identity: session?.user.emailVerified
-      ? {
-          userId: session.user.id,
-          sessionId: session.session.id,
-          sessionView: createHmac("sha256", secret)
-            .update("couples:session-view:v1:")
-            .update(session.session.id)
-            .digest("base64url"),
-        }
-      : null,
+    identity:
+      session && (session.user.emailVerified || yandexAccount)
+        ? {
+            userId: session.user.id,
+            sessionId: session.session.id,
+            sessionView: createHmac("sha256", secret)
+              .update("couples:session-view:v1:")
+              .update(session.session.id)
+              .digest("base64url"),
+          }
+        : null,
   }
 }
 

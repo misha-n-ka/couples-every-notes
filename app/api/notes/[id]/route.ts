@@ -66,8 +66,7 @@ export async function PATCH(
     if (result.status === 401) return error("AUTH_REQUIRED", 401)
     if (result.status === 403) return error("NOTE_EDIT_FORBIDDEN", 403)
     if (result.status === 404) return error("NOTE_NOT_FOUND", 404)
-    if (result.status === 409 || result.status === 422)
-      return error(result.code, result.status)
+    if (result.status === 422) return error(result.code, result.status)
     return Response.json({ note: result.note }, { headers })
   } catch {
     return error("NOTE_UPDATE_FAILED", 503)

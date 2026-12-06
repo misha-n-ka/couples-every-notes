@@ -1,7 +1,7 @@
 import "server-only"
 
 import { isDeepStrictEqual } from "node:util"
-import { and, desc, eq, exists, gt, isNotNull, ne, or, sql } from "drizzle-orm"
+import { and, desc, eq, exists, gt, isNotNull, or, sql } from "drizzle-orm"
 import { alias } from "drizzle-orm/pg-core"
 
 import type { NotePatch, NoteView, PrivateNoteInput } from "@/lib/private-note"
@@ -20,13 +20,14 @@ const noteFields = {
 
 function access(userId: string) {
   const reader = alias(profiles, "reader")
+  // Личные заметки автора; секретные скрыты из общих списков, но читаются автором.
   const mine = and(
     eq(profiles.authUserId, userId),
-    ne(notes.visibility, "shared")
+    eq(notes.visibility, "private")
   )
   const pairRead = and(
     eq(notes.isSecret, false),
-    or(eq(notes.visibility, "shared"), eq(notes.visibility, "partner")),
+    eq(notes.visibility, "shared"),
     or(
       eq(notes.authorProfileId, pairs.ownerProfileId),
       eq(notes.authorProfileId, pairs.partnerProfileId)
@@ -47,7 +48,7 @@ function access(userId: string) {
     )
   )
   const shared = and(eq(notes.visibility, "shared"), pairRead)
-  return { mine, shared, read: or(mine, pairRead), edit: or(mine, shared) }
+  return { mine, shared, read: or(mine, shared), edit: or(mine, shared) }
 }
 
 function readableNotes(canEdit: ReturnType<typeof access>["edit"]) {
@@ -64,14 +65,20 @@ function readableNotes(canEdit: ReturnType<typeof access>["edit"]) {
 export function listNotes(userId: string, view: NoteView) {
   const accessRules = access(userId)
   const filter = {
-    mine: accessRules.mine,
+    mine: and(accessRules.mine, eq(notes.isSecret, false)),
+    secret: and(accessRules.mine, eq(notes.isSecret, true)),
     shared: accessRules.shared,
     home: and(accessRules.read, eq(notes.isSecret, false)),
-    events: and(accessRules.read, isNotNull(notes.schedule)),
+    events: and(
+      accessRules.read,
+      eq(notes.isSecret, false),
+      isNotNull(notes.schedule)
+    ),
   }[view]
   return readableNotes(accessRules.edit)
     .where(filter)
     .orderBy(desc(notes.createdAt), desc(notes.id))
+    .limit(1001)
 }
 
 export async function getNote(userId: string, id: string) {
@@ -130,15 +137,12 @@ export function createNote(identity: Identity, input: PrivateNoteInput) {
   return db.transaction(async (tx) => {
     if (!(await lockSession(tx, identity))) return { status: 401 } as const
 
-    let profile =
-      input.visibility === "private"
-        ? undefined
-        : await getProfile(tx, identity.userId)
+    let profile: { id: string } | undefined
     let pairId: string | null = null
-    if (input.visibility !== "private") {
+    if (input.visibility === "shared") {
+      profile = await getProfile(tx, identity.userId)
       const pair = profile ? await lockPair(tx, profile.id) : undefined
-      if (!pair || (input.visibility === "partner" && !pair.partnerProfileId))
-        return pairRequired
+      if (!pair) return pairRequired
       pairId = pair.id
     }
 
@@ -152,15 +156,11 @@ export function createNote(identity: Identity, input: PrivateNoteInput) {
     }
     if (!profile) throw new Error("PROFILE_WRITE_UNCONFIRMED")
 
-    const [created] = await tx
-      .insert(notes)
-      .values({ ...input, authorProfileId: profile.id, pairId })
-      .onConflictDoNothing({
-        target: [notes.authorProfileId, notes.operationKey],
-      })
-      .returning(noteFields)
-    if (created)
-      return { status: 201, note: { ...created, canEdit: true } } as const
+    await tx
+      .select({ id: profiles.id })
+      .from(profiles)
+      .where(eq(profiles.id, profile.id))
+      .for("update")
 
     const [existing] = await tx
       .select({ ...noteFields, pairId: notes.pairId })
@@ -171,20 +171,45 @@ export function createNote(identity: Identity, input: PrivateNoteInput) {
           eq(notes.operationKey, input.operationKey)
         )
       )
-    if (!existing) throw new Error("NOTE_WRITE_UNCONFIRMED")
-    const { pairId: earlierPairId, ...note } = existing
-    if (
-      earlierPairId !== pairId ||
-      note.title !== input.title ||
-      note.description !== input.description ||
-      note.link !== input.link ||
-      note.visibility !== input.visibility ||
-      note.isSecret !== input.isSecret ||
-      !isDeepStrictEqual(note.schedule, input.schedule)
-    ) {
-      return { status: 409, code: "NOTE_OPERATION_CONFLICT" } as const
+    if (existing) {
+      const { pairId: earlierPairId, ...note } = existing
+      if (
+        earlierPairId !== pairId ||
+        note.title !== input.title ||
+        note.description !== input.description ||
+        note.link !== input.link ||
+        note.visibility !== input.visibility ||
+        note.isSecret !== input.isSecret ||
+        !isDeepStrictEqual(note.schedule, input.schedule)
+      ) {
+        return { status: 409, code: "NOTE_OPERATION_CONFLICT" } as const
+      }
+      return { status: 200, note: { ...note, canEdit: true } } as const
     }
-    return { status: 200, note: { ...note, canEdit: true } } as const
+
+    const [counts] = await tx
+      .select({
+        total: sql<number>`count(*)::int`,
+        recent: sql<number>`count(*) filter (where ${notes.createdAt} > clock_timestamp() - interval '1 minute')::int`,
+      })
+      .from(notes)
+      .where(eq(notes.authorProfileId, profile.id))
+    if (counts.total >= 500)
+      return { status: 409, code: "NOTE_LIMIT_REACHED" } as const
+    if (counts.recent >= 30)
+      return { status: 429, code: "NOTE_RATE_LIMITED" } as const
+
+    const [created] = await tx
+      .insert(notes)
+      .values({
+        ...input,
+        authorProfileId: profile.id,
+        pairId,
+        createdAt: sql`clock_timestamp()`,
+      })
+      .returning(noteFields)
+    if (!created) throw new Error("NOTE_WRITE_UNCONFIRMED")
+    return { status: 201, note: { ...created, canEdit: true } } as const
   })
 }
 
@@ -197,13 +222,13 @@ export function updateNote(identity: Identity, id: string, input: NotePatch) {
     const pair = await lockPair(tx, profile.id)
     const mine = and(
       eq(notes.authorProfileId, profile.id),
-      ne(notes.visibility, "shared")
+      eq(notes.visibility, "private")
     )
     const pairNote = pair
       ? and(
           eq(notes.pairId, pair.id),
           eq(notes.isSecret, false),
-          or(eq(notes.visibility, "shared"), eq(notes.visibility, "partner")),
+          eq(notes.visibility, "shared"),
           or(
             eq(notes.authorProfileId, pair.ownerProfileId),
             pair.partnerProfileId
@@ -229,9 +254,9 @@ export function updateNote(identity: Identity, id: string, input: NotePatch) {
       return { status: 403 } as const
 
     const isSecret = input.isSecret ?? existing.isSecret
-    const visibility =
-      input.visibility ??
-      (input.isSecret === true ? "private" : existing.visibility)
+    const visibility = input.visibility ?? existing.visibility
+    // Режим доступа фиксирован при создании: личная заметка не становится общей
+    // и наоборот; секретным может быть только личная заметка.
     if (
       (isSecret && visibility !== "private") ||
       (existing.visibility === "shared") !== (visibility === "shared")
@@ -239,15 +264,8 @@ export function updateNote(identity: Identity, id: string, input: NotePatch) {
       return { status: 422, code: "INVALID_VISIBILITY" } as const
     }
 
-    const newPartnerGrant =
-      visibility === "partner" && existing.visibility !== "partner"
     // Keeping an existing permission also keeps its original audience.
-    let pairId = existing.pairId
-    if (visibility === "private") pairId = null
-    if (newPartnerGrant) {
-      if (!pair?.partnerProfileId) return pairRequired
-      pairId = pair.id
-    }
+    const pairId = existing.pairId
     const [note] = await tx
       .update(notes)
       .set({ ...input, visibility, isSecret, pairId })

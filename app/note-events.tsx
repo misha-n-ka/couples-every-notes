@@ -1,8 +1,9 @@
 "use client"
 
-import { useState, type ReactNode } from "react"
 import { ru } from "date-fns/locale"
 import { CalendarDays } from "lucide-react"
+import { useSearchParams } from "next/navigation"
+import { useState, type ReactNode } from "react"
 
 import { Button } from "@/components/ui/button"
 import { Calendar } from "@/components/ui/calendar"
@@ -43,6 +44,41 @@ export function formatNoteSchedule(schedule: NoteSchedule) {
   return schedule.kind === "all-day"
     ? `${dateLabel.format(new Date(schedule.date))}, весь день`
     : `${schedule.start.replace("T", " ")} — ${schedule.end.replace("T", " ")} (${schedule.timeZone})`
+}
+
+export function NoteCardSchedule({ schedule }: { schedule: NoteSchedule }) {
+  const className = "text-sm/5 font-semibold wrap-anywhere text-primary"
+  if (schedule.kind === "all-day") {
+    return (
+      <p className={className}>
+        <time dateTime={schedule.date}>
+          {dateLabel.format(new Date(schedule.date))}
+        </time>
+        {", весь день"}
+      </p>
+    )
+  }
+
+  const [startDate, startTime] = schedule.start.split("T")
+  const [endDate, endTime] = schedule.end.split("T")
+  return (
+    <p className={className}>
+      <time dateTime={schedule.start}>
+        {dateLabel.format(new Date(startDate))}, {startTime}
+      </time>
+      {" — "}
+      <time
+        className={startDate === endDate ? undefined : "block"}
+        dateTime={schedule.end}
+      >
+        {startDate !== endDate && `${dateLabel.format(new Date(endDate))}, `}
+        {endTime}
+      </time>
+      <span className="block text-xs font-normal text-muted-foreground">
+        {schedule.timeZone}
+      </span>
+    </p>
+  )
 }
 
 function DateField({
@@ -244,7 +280,10 @@ export function NoteCalendar({
   notes: PrivateNote[]
   renderNotes: (notes: PrivateNote[]) => ReactNode
 }) {
-  const [day, setDay] = useState<Date>(() => new Date())
+  const dateParam = useSearchParams().get("date")
+  const fromUrl = dateParam ? new Date(`${dateParam}T00:00:00`) : undefined
+  const day =
+    fromUrl && calendarDate(fromUrl) === dateParam ? fromUrl : new Date()
   const selectedDate = calendarDate(day)
   const matches = (date: string) =>
     notes.filter((note) => occursOn(note.schedule, date))
@@ -257,7 +296,13 @@ export function NoteCalendar({
           weekStartsOn={1}
           mode="single"
           selected={day}
-          onSelect={(date) => date && setDay(date)}
+          defaultMonth={day}
+          onSelect={(date) => {
+            if (!date) return
+            const url = new URL(window.location.href)
+            url.searchParams.set("date", calendarDate(date))
+            window.history.replaceState(null, "", url)
+          }}
           modifiers={{
             event: (date) => matches(calendarDate(date)).length > 0,
           }}

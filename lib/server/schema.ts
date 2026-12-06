@@ -135,7 +135,7 @@ export const notes = pgTable(
       .notNull()
       .references(() => profiles.id),
     pairId: uuid("pair_id").references(() => pairs.id),
-    visibility: text("visibility", { enum: ["private", "partner", "shared"] })
+    visibility: text("visibility", { enum: ["private", "shared"] })
       .default("private")
       .notNull(),
     isSecret: boolean("is_secret").default(true).notNull(),
@@ -156,7 +156,7 @@ export const notes = pgTable(
     check(
       "note_visibility_check",
       sql`(${table.visibility} = 'private' AND ${table.pairId} IS NULL) OR
-          (${table.visibility} IN ('partner', 'shared') AND ${table.pairId} IS NOT NULL AND NOT ${table.isSecret})`
+          (${table.visibility} = 'shared' AND ${table.pairId} IS NOT NULL AND NOT ${table.isSecret})`
     ),
     index("note_pair_id_idx").on(table.pairId),
   ]

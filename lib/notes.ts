@@ -1,4 +1,4 @@
-export type NoteVisibility = "shared" | "partner" | "private"
+export type NoteVisibility = "shared" | "private"
 export type NoteAuthor = "me" | "partner"
 
 export type Schedule = {
@@ -33,12 +33,4 @@ export function isMineNote(note: {
   visibility: NoteVisibility
 }) {
   return note.author === "me" && note.visibility !== "shared"
-}
-
-export function isVisibilityExpansion(
-  current: NoteVisibility,
-  next: NoteVisibility
-) {
-  const accessRank = { private: 0, partner: 1, shared: 2 }
-  return accessRank[next] > accessRank[current]
 }
