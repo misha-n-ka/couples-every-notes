@@ -53,7 +53,7 @@ const hooks = registerHooks({
     return next(url, context)
   },
 })
-const { createNote, getNote, listNotes, updateNote } =
+const { createNote, deleteNote, getNote, listNotes, updateNote } =
   await import("../lib/server/notes.ts")
 hooks.deregister()
 
@@ -150,6 +150,8 @@ try {
   for (const id of [secret.note.id, privateNote.note.id]) {
     assert.equal(await getNote(bob.userId, id), undefined)
     assert.equal((await updateNote(bob, id, { title: "no" })).status, 404)
+    assert.equal((await deleteNote(bob, id)).status, 404)
+    assert.ok(await getNote(alice.userId, id))
   }
   assert.ok(
     !(await listNotes(alice.userId, "events")).some(
@@ -169,6 +171,50 @@ try {
   )
   assert.equal((await createNote(alice, input())).status, 409)
   assert.equal((await createNote(alice, secretInput)).status, 200)
+  assert.equal((await deleteNote(alice, secret.note.id)).status, 204)
+  assert.equal(await getNote(alice.userId, secret.note.id), undefined)
+  assert.equal((await deleteNote(alice, secret.note.id)).status, 404)
+  assert.equal((await deleteNote(alice, privateNote.note.id)).status, 204)
+  assert.ok(
+    !(await listNotes(alice.userId, "mine")).some(
+      (note) => note.id === privateNote.note.id
+    )
+  )
+
+  await pool.query("INSERT INTO profile (auth_user_id) VALUES ('bob')")
+  const shared = await pool.query<{ id: string }>(
+    `WITH created_pair AS (
+      INSERT INTO pair (owner_profile_id, partner_profile_id)
+      SELECT a.id, b.id FROM profile a, profile b
+      WHERE a.auth_user_id = 'alice' AND b.auth_user_id = 'bob'
+      RETURNING id, owner_profile_id
+    )
+    INSERT INTO note (author_profile_id, pair_id, operation_key, title, description, visibility, is_secret)
+    SELECT owner_profile_id, id, gen_random_uuid(), 'shared', 'shared', 'shared', false FROM created_pair
+    RETURNING id`
+  )
+  const sharedId = shared.rows[0].id
+  assert.equal(
+    (await updateNote(bob, sharedId, { title: "Shared edit" })).status,
+    200
+  )
+  await pool.query("UPDATE pair SET partner_profile_id = NULL")
+  assert.equal((await deleteNote(bob, sharedId)).status, 404)
+  assert.ok(await getNote(alice.userId, sharedId))
+  await pool.query(
+    "UPDATE pair SET partner_profile_id = (SELECT id FROM profile WHERE auth_user_id = 'bob')"
+  )
+  assert.equal((await deleteNote(bob, sharedId)).status, 204)
+  assert.equal(await getNote(alice.userId, sharedId), undefined)
+
+  const remaining = (await listNotes(alice.userId, "mine"))[0]
+  assert.ok(remaining)
+  assert.equal(
+    (await deleteNote({ ...alice, sessionId: "revoked-session" }, remaining.id))
+      .status,
+    401
+  )
+  assert.ok(await getNote(alice.userId, remaining.id))
   console.log("PUBLICATION_INTEGRATION_OK")
 } finally {
   await pool.end()

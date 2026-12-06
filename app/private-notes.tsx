@@ -333,6 +333,7 @@ function AddNoteDialog({
   returnFocus,
   onClose,
   onSaved,
+  onDeleted,
 }: {
   note: PrivateNote | null
   createShared: boolean
@@ -344,6 +345,7 @@ function AddNoteDialog({
   returnFocus: () => HTMLElement | null
   onClose: () => void
   onSaved: (note: PrivateNote) => void
+  onDeleted: () => void
 }) {
   const initialValues = {
     title: note?.title ?? "",
@@ -368,6 +370,8 @@ function AddNoteDialog({
   }>()
   const [busy, setBusy] = useState(false)
   const [confirmDiscard, setConfirmDiscard] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [deleteFailure, setDeleteFailure] = useState<string>()
   const pending = useRef(false)
   const form = useRef<HTMLFormElement>(null)
   const errorToast = useRef<HTMLDivElement>(null)
@@ -453,7 +457,7 @@ function AddNoteDialog({
   }
 
   async function save() {
-    if (pending.current) return
+    if (pending.current || confirmDelete) return
     const { fields, text } = validateNoteText(values)
     showErrors(fields)
     setFailure(undefined)
@@ -544,14 +548,62 @@ function AddNoteDialog({
     }
   }
 
+  async function remove() {
+    if (!note || pending.current) return
+    pending.current = true
+    setBusy(true)
+    setDeleteFailure(undefined)
+    setFailure(undefined)
+    const generation = session.getGeneration()
+    const unconfirmed =
+      "Не удалось подтвердить удаление. Перезагрузите страницу и проверьте список заметок."
+    try {
+      const response = await fetch(
+        `/api/notes/${encodeURIComponent(note.id)}`,
+        {
+          method: "DELETE",
+          headers: { "X-Session-View": session.view },
+          cache: "no-store",
+        }
+      )
+      if (session.getGeneration() !== generation) {
+        setDeleteFailure(unconfirmed)
+        return
+      }
+      const sessionIssue = getSessionIssue(response, session.view)
+      if (sessionIssue === "invalid") {
+        session.onMismatch()
+        return
+      }
+      if (sessionIssue === "unavailable") {
+        setDeleteFailure("Не удалось проверить сессию. Перезагрузите страницу.")
+        return
+      }
+      if (
+        (response.status === 204 || response.status === 404) &&
+        response.headers.get("X-Session-View") === session.view
+      ) {
+        if (await confirmSave()) onDeleted()
+        else setDeleteFailure(unconfirmed)
+      } else {
+        setDeleteFailure("Не удалось удалить заметку. Попробуйте ещё раз.")
+      }
+    } catch {
+      setDeleteFailure("Проверьте подключение к интернету. " + unconfirmed)
+    } finally {
+      pending.current = false
+      setBusy(false)
+    }
+  }
+
   if (paused) return null
 
   return (
     <Dialog
       open
-      disablePointerDismissal={confirmDiscard}
+      disablePointerDismissal={confirmDiscard || confirmDelete}
       onOpenChange={(open) => {
-        if (!open && !confirmDiscard) requestClose()
+        if (!open && !confirmDiscard && !confirmDelete) requestClose()
       }}
     >
       <DialogContent
@@ -691,8 +743,24 @@ function AddNoteDialog({
             >
               Отмена
             </Button>
+            {note && (
+              <Button
+                type="button"
+                variant="destructive"
+                disabled={busy}
+                onClick={() => {
+                  setFailure(undefined)
+                  setDeleteFailure(undefined)
+                  setConfirmDelete(true)
+                }}
+              >
+                Удалить заметку
+              </Button>
+            )}
             <Button type="submit" disabled={busy} focusableWhenDisabled>
-              {busy ? "Сохраняем заметку…" : "Сохранить заметку"}
+              {busy && !confirmDelete
+                ? "Сохраняем заметку…"
+                : "Сохранить заметку"}
             </Button>
           </DialogFooter>
         </form>
@@ -738,6 +806,42 @@ function AddNoteDialog({
             </DialogClose>
             <Button variant="destructive" onClick={onClose}>
               Закрыть без сохранения
+            </Button>
+          </NoteWarningActions>
+        </NoteWarningContent>
+      </Dialog>
+      <Dialog
+        open={confirmDelete}
+        onOpenChange={(open) => {
+          if (!pending.current) setConfirmDelete(open)
+        }}
+      >
+        <NoteWarningContent>
+          <DialogHeader>
+            <DialogTitle className="text-xl/6 font-semibold">
+              Удалить заметку?
+            </DialogTitle>
+            <DialogDescription>
+              Заметка «{note?.title}» будет удалена. Это действие нельзя
+              отменить.
+            </DialogDescription>
+          </DialogHeader>
+          {deleteFailure && (
+            <p role="alert" className="text-sm text-destructive">
+              {deleteFailure}
+            </p>
+          )}
+          <NoteWarningActions>
+            <DialogClose render={<Button variant="outline" disabled={busy} />}>
+              Отмена
+            </DialogClose>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={busy}
+              onClick={() => void remove()}
+            >
+              {busy ? "Удаляем заметку…" : "Удалить заметку"}
             </Button>
           </NoteWarningActions>
         </NoteWarningContent>
@@ -1350,7 +1454,9 @@ function PrivateNotes({
           paused={paused}
           confirmSave={confirmSave}
           returnFocus={() =>
-            addTrigger.current?.isConnected ? addTrigger.current : null
+            addTrigger.current?.isConnected
+              ? addTrigger.current
+              : document.querySelector<HTMLElement>("main h1")
           }
           onClose={() => setDraft(null)}
           onSaved={(note) => {
@@ -1370,6 +1476,13 @@ function PrivateNotes({
                     : "Заметка сохранена в Моём",
             })
             if (section === target) setFocusNoteId(note.id)
+            setDraft(null)
+          }}
+          onDeleted={() => {
+            addTrigger.current = null
+            setSelected(null)
+            setFocusNoteId(null)
+            setSaved({ message: "Заметка удалена" })
             setDraft(null)
           }}
         />

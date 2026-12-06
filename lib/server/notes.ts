@@ -220,23 +220,6 @@ export function updateNote(identity: Identity, id: string, input: NotePatch) {
     if (!profile) return { status: 404 } as const
 
     const pair = await lockPair(tx, profile.id)
-    const mine = and(
-      eq(notes.authorProfileId, profile.id),
-      eq(notes.visibility, "private")
-    )
-    const pairNote = pair
-      ? and(
-          eq(notes.pairId, pair.id),
-          eq(notes.isSecret, false),
-          eq(notes.visibility, "shared"),
-          or(
-            eq(notes.authorProfileId, pair.ownerProfileId),
-            pair.partnerProfileId
-              ? eq(notes.authorProfileId, pair.partnerProfileId)
-              : undefined
-          )
-        )
-      : undefined
     const [existing] = await tx
       .select({
         ...noteFields,
@@ -244,7 +227,7 @@ export function updateNote(identity: Identity, id: string, input: NotePatch) {
         pairId: notes.pairId,
       })
       .from(notes)
-      .where(and(eq(notes.id, id), or(mine, pairNote)))
+      .where(and(eq(notes.id, id), mutationAccess(profile.id, pair)))
       .for("update")
     if (!existing) return { status: 404 } as const
     if (
@@ -273,5 +256,44 @@ export function updateNote(identity: Identity, id: string, input: NotePatch) {
       .returning(noteFields)
     if (!note) throw new Error("NOTE_WRITE_UNCONFIRMED")
     return { status: 200, note: { ...note, canEdit: true } } as const
+  })
+}
+
+function mutationAccess(
+  profileId: string,
+  pair: Awaited<ReturnType<typeof lockPair>>
+) {
+  const mine = and(
+    eq(notes.authorProfileId, profileId),
+    eq(notes.visibility, "private")
+  )
+  const shared = pair
+    ? and(
+        eq(notes.pairId, pair.id),
+        eq(notes.isSecret, false),
+        eq(notes.visibility, "shared"),
+        or(
+          eq(notes.authorProfileId, pair.ownerProfileId),
+          pair.partnerProfileId
+            ? eq(notes.authorProfileId, pair.partnerProfileId)
+            : undefined
+        )
+      )
+    : undefined
+  return or(mine, shared)
+}
+
+export function deleteNote(identity: Identity, id: string) {
+  return db.transaction(async (tx) => {
+    if (!(await lockSession(tx, identity))) return { status: 401 } as const
+    const profile = await getProfile(tx, identity.userId)
+    if (!profile) return { status: 404 } as const
+
+    const pair = await lockPair(tx, profile.id)
+    const [deleted] = await tx
+      .delete(notes)
+      .where(and(eq(notes.id, id), mutationAccess(profile.id, pair)))
+      .returning({ id: notes.id })
+    return { status: deleted ? 204 : 404 } as const
   })
 }

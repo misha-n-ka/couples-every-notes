@@ -5,7 +5,7 @@ import {
   privateHeaders,
   readJsonBody,
 } from "@/lib/server/auth"
-import { getNote, updateNote } from "@/lib/server/notes"
+import { deleteNote, getNote, updateNote } from "@/lib/server/notes"
 
 export const runtime = "nodejs"
 
@@ -70,5 +70,32 @@ export async function PATCH(
     return Response.json({ note: result.note }, { headers })
   } catch {
     return error("NOTE_UPDATE_FAILED", 503)
+  }
+}
+
+export async function DELETE(
+  request: Request,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  const headers = privateHeaders()
+  const error = (code: string, status: number) =>
+    Response.json({ code }, { status, headers })
+  if (request.headers.get("origin") !== authOrigin)
+    return error("INVALID_ORIGIN", 403)
+  try {
+    const { identity } = await getVerifiedSession(request.headers)
+    if (!identity) return error("AUTH_REQUIRED", 401)
+    headers.set("X-Session-View", identity.sessionView)
+    if (request.headers.get("X-Session-View") !== identity.sessionView)
+      return error("SESSION_CHANGED", 409)
+    const { id } = await params
+    if (!uuid.test(id)) return error("NOTE_NOT_FOUND", 404)
+
+    const result = await deleteNote(identity, id)
+    if (result.status === 401) return error("AUTH_REQUIRED", 401)
+    if (result.status === 404) return error("NOTE_NOT_FOUND", 404)
+    return new Response(null, { status: 204, headers })
+  } catch {
+    return error("NOTE_DELETE_FAILED", 503)
   }
 }
