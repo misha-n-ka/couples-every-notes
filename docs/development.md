@@ -102,11 +102,30 @@ Flow-контур дополнительно сохраняет trace каждо
 
 В тесте `page.goto("/")` открывает главную страницу относительно `baseURL` из конфигурации, `getByRole` находит элемент по его роли и доступному имени, а `await expect(...).toBeVisible()` ждёт появления элемента. Новые браузерные сценарии добавляйте в `tests/e2e/*.spec.ts`; TypeScript проверяет их вместе с проектом через `pnpm typecheck`.
 
+### E2E собранного production-образа
+
+Для проверки результата сборки сначала создайте образ, затем передайте его неизменяемый image ID runner:
+
+```bash
+docker build --tag couples-dashboard:production-e2e .
+export PLAYWRIGHT_IMAGE="$(docker image inspect --format '{{.Id}}' couples-dashboard:production-e2e)"
+pnpm test:e2e:production guest --fail-on-flaky-tests
+pnpm test:e2e:production flows --fail-on-flaky-tests
+```
+
+Runner принимает только существующий локальный ID вида `sha256:...`. Он создаёт отдельную Docker-сеть, PostgreSQL и контейнер приложения из указанного образа, ждёт `/api/health`, запускает Playwright и удаляет свои контейнеры/сеть при завершении. БД доступна fixture через случайный loopback-порт; приложение — на `127.0.0.1:3200`. Образ внутри runner не собирается и не скачивается, исходники в приложение не монтируются. Одновременно запускать эти команды или dev-контур на порту 3200 нельзя.
+
+В production-режиме Playwright не запускает `webServer` и `next dev`: запросы идут в production `next start` из образа. Общие тестовые origin и auth secret используются контейнером и fixture, поэтому сессия проверяется реальным Better Auth. Пользовательские сценарии и ограничения внешнего Yandex OAuth остаются прежними.
+
+Для локального HTTP origin runner явно заменяет команду старта контейнера на миграции из образа и `next start`. Штатный `pnpm start` сначала проверяет публичный HTTPS origin, который не подходит loopback-тесту. Сам deployment validator и Dockerfile не меняются. Этот прогон проверяет production bundle и миграции, а не публичный HTTPS/check-env или полный запуск инфраструктуры Timeweb.
+
 ## GitHub Actions
 
 Workflow `.github/workflows/ci.yml` запускается на каждый PR, push в `main` и вручную через вкладку Actions. Версии среды — Node.js 24 и pnpm 12.21.0; готовые actions закреплены полными commit SHA.
 
-Сначала `checks` выполняет lint, `next typegen`, typecheck, unit/security-тесты и полный аудит зависимостей. Генерация типов нужна на чистом checkout, где ещё нет `next-env.d.ts` и `.next/**/types`. После успеха параллельно запускаются Docker-сборка и два независимых браузерных job: гостевые сценарии и сценарии с PostgreSQL. Production-ключи не требуются.
+Сначала `checks` выполняет lint, `next typegen`, typecheck, unit/security-тесты и полный аудит зависимостей. Генерация типов нужна на чистом checkout, где ещё нет `next-env.d.ts` и `.next/**/types`. Затем `build` собирает production-образ и сохраняет его tar как artifact. Только после успешной сборки два независимых e2e-job скачивают этот artifact по ID, загружают образ и проверяют его image ID. Оба набора тестируют один результат сборки, используя разные одноразовые БД. Production-ключи не требуются.
+
+Артефакт `production-image` хранится 1 день. При повторном запуске только упавших jobs используется образ успешного build из того же workflow run; после истечения срока хранения нужно повторить весь workflow, включая build. При новом build artifact заменяется, а новые e2e получают его новый artifact ID.
 
 Для обоих e2e-наборов включён `--fail-on-flaky-tests`: повторные попытки помогают диагностике, но тест, прошедший только с повторной попытки, оставляет CI красным. В GitHub откройте нужный запуск во вкладке Actions; в разделе Artifacts доступны `e2e-guest-<attempt>` и `e2e-flows-<attempt>` с HTML-отчётом, screenshots и traces. Они сохраняются также при падении тестов и хранятся 7 дней.
 

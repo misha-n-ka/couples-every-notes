@@ -107,6 +107,7 @@ Resume file: .planning/phases/03-priglashenie-partnera-i-obschie-zametki/03-CONT
 
 | Date | Task | Result |
 | --- | --- | --- |
+| 2026-12-09 | [E2E после production-сборки](quick/20261208-production-e2e/SUMMARY.md) | Один image ID из build для обоих наборов: guest 4/4, flows 3/3, unit/regression 46/46; save/load ID совпал, ресурсы удалены; без commit/push |
 | 2026-12-08 | [GitHub Actions: локальная конфигурация](quick/20261206-ci-cd/SUMMARY.md) | Workflow с SHA pins готов; actionlint/checks/42 теста/64 комбинации gate пройдены; GitHub и ruleset ещё не проверены, без commit/push |
 | 2026-12-06 | [Браузерная приёмка: пункт 4](E2E-ACCEPTANCE.md) | Chromium/Next.js/PostgreSQL: 3/3 ключевых сценария и 4/4 гостевых; сессии fixture, без реального OAuth; БД удалена, без production build/commit/push |
 | 2026-12-06 | [Security/OWASP и зависимости](SECURITY.md) | Актуальный код проверен; 5 advisory исправлены, all/prod audit 0; 42/42 теста на Node 24, PostgreSQL-интеграция пройдена; границы проверки сохранены, без build/commit/push |

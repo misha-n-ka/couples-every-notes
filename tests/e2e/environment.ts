@@ -1,5 +1,4 @@
-export const baseURL = "http://127.0.0.1:3200"
-export const authSecret = "playwright-test-only-not-a-production-secret"
+export { baseURL, authSecret } from "../../scripts/e2e/settings.mjs"
 
 export function flowDatabaseURL(): string {
   const value = process.env.PLAYWRIGHT_FLOW_DATABASE_URL
