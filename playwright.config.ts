@@ -1,16 +1,20 @@
 import { defineConfig, devices } from "@playwright/test"
 
-const baseURL = "http://127.0.0.1:3200"
+import { authSecret, baseURL, flowDatabaseURL } from "./tests/e2e/environment"
+
+const flows = process.env.PLAYWRIGHT_FLOWS === "1"
 
 export default defineConfig({
   testDir: "./tests/e2e",
+  testMatch: flows ? "notes-flows.spec.ts" : undefined,
+  testIgnore: flows ? [] : ["**/notes-flows.spec.ts"],
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
-  workers: process.env.CI ? 1 : undefined,
+  workers: flows || process.env.CI ? 1 : undefined,
   reporter: [["list"], ["html", { open: "never" }]],
   use: {
     baseURL,
-    trace: "retain-on-failure",
+    trace: flows ? "on" : "retain-on-failure",
     screenshot: "only-on-failure",
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
@@ -22,11 +26,18 @@ export default defineConfig({
     env: {
       PLAYWRIGHT_TEST: "1",
       BETTER_AUTH_URL: baseURL,
-      // Guest tests need no database or OAuth credentials; prevent using local ones.
-      DATABASE_URL: "postgresql://playwright:playwright@127.0.0.1:1/playwright",
-      BETTER_AUTH_SECRET: "playwright-test-only-not-a-production-secret",
+      // Flow tests use only the disposable database supplied by the runner.
+      DATABASE_URL: flows
+        ? flowDatabaseURL()
+        : "postgresql://playwright:playwright@127.0.0.1:1/playwright",
+      BETTER_AUTH_SECRET: authSecret,
       YANDEX_CLIENT_ID: "playwright-test-only",
       YANDEX_CLIENT_SECRET: "playwright-test-only",
+      PAIR_OWNER_EMAIL: "",
+      SMTP_HOST: "",
+      SMTP_USER: "",
+      SMTP_PASSWORD: "",
+      PHASE2_TEST: "0",
     },
   },
 })

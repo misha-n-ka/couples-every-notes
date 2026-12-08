@@ -1,0 +1,290 @@
+import type { Page, TestInfo } from "@playwright/test"
+import type { PrivateNote } from "../../lib/private-note"
+import { expect, test } from "./fixtures"
+
+async function openSection(
+  page: Page,
+  section: "home" | "mine" | "secret" | "events"
+) {
+  const response = page.waitForResponse((candidate) => {
+    const url = new URL(candidate.url())
+    return (
+      url.pathname === "/api/notes" &&
+      url.searchParams.get("view") === section &&
+      candidate.request().method() === "GET"
+    )
+  })
+  if (section === "home") {
+    await page
+      .getByRole("navigation", { name: "Основная навигация" })
+      .getByRole("button", { name: "Главная" })
+      .click()
+  } else if (section === "events") {
+    await page
+      .getByRole("navigation", { name: "Основная навигация" })
+      .getByRole("button", { name: "События" })
+      .click()
+  } else {
+    await page
+      .getByRole("navigation", { name: "Основная навигация" })
+      .getByRole("button", { name: "Заметки" })
+      .click()
+    if (section === "secret") {
+      await page
+        .getByRole("group", { name: "Пространства заметок" })
+        .getByRole("button", { name: "Секретные" })
+        .click()
+    }
+  }
+  expect((await response).status()).toBe(200)
+  const heading = {
+    home: "Главная",
+    mine: "Моё",
+    secret: "Секретные",
+    events: "События",
+  }[section]
+  await expect(
+    page.getByRole("heading", { name: heading, exact: true })
+  ).toBeVisible()
+}
+
+async function createNote(
+  page: Page,
+  title: string,
+  secret = false,
+  event = false
+) {
+  await page
+    .getByRole("button", {
+      name: event ? "Добавить событие" : "Добавить заметку",
+    })
+    .click()
+  const dialog = page.getByRole("dialog", {
+    name: event ? "Новое событие" : "Новая заметка",
+  })
+  await dialog.getByLabel("Название").fill(title)
+  await dialog.getByLabel("Описание").fill("Текст тестовой заметки")
+  if (secret)
+    await dialog.getByRole("checkbox", { name: "Секретная заметка" }).check()
+  let eventDate: string | undefined
+  if (event) {
+    await dialog.getByRole("button", { name: "Дата" }).click()
+    eventDate = await page.evaluate(() => {
+      const date = new Date()
+      return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`
+    })
+    await page
+      .locator('[data-slot="popover-content"]')
+      .locator(`button[data-day="${eventDate}"]`)
+      .click()
+  }
+  const response = page.waitForResponse(
+    (candidate) =>
+      new URL(candidate.url()).pathname === "/api/notes" &&
+      candidate.request().method() === "POST"
+  )
+  await dialog.getByRole("button", { name: "Сохранить заметку" }).click()
+  const saved = await response
+  expect(saved.status()).toBe(201)
+  const result: { note: PrivateNote } = await saved.json()
+  if (eventDate) {
+    expect(result.note.schedule).toEqual({ kind: "all-day", date: eventDate })
+    const stored = await page
+      .context()
+      .request.get(`/api/notes/${result.note.id}`)
+    expect(stored.status()).toBe(200)
+    const storedResult: { note: PrivateNote } = await stored.json()
+    expect(storedResult.note.schedule).toEqual({
+      kind: "all-day",
+      date: eventDate,
+    })
+  }
+  await expect(dialog).toBeHidden()
+  return result.note.id
+}
+
+async function capture(page: Page, testInfo: TestInfo, name: string) {
+  const path = testInfo.outputPath(`${name}.png`)
+  await page.screenshot({ path, fullPage: true })
+  await testInfo.attach(name, { path, contentType: "image/png" })
+}
+
+test("личная заметка: создание, просмотр, изменение и удаление", async ({
+  account,
+}, testInfo) => {
+  const { page } = account
+  await page.goto("/")
+  await expect(
+    page.getByRole("heading", { name: "Главная", exact: true })
+  ).toBeVisible()
+  const title = "План прогулки"
+  const updated = "План вечерней прогулки"
+
+  await test.step("Создать и открыть заметку", async () => {
+    await createNote(page, title)
+    await openSection(page, "mine")
+    await page
+      .getByRole("button", { name: `Открыть заметку «${title}»` })
+      .click()
+    const details = page.getByRole("dialog", { name: title })
+    await expect(details.getByText("Текст тестовой заметки")).toBeVisible()
+    await details.getByRole("button", { name: "Закрыть" }).click()
+  })
+
+  await test.step("Изменить и проверить после обновления страницы", async () => {
+    await page
+      .getByRole("button", { name: `Редактировать заметку «${title}»` })
+      .click()
+    const dialog = page.getByRole("dialog", { name: "Редактировать заметку" })
+    await dialog.getByLabel("Название").fill(updated)
+    const response = page.waitForResponse(
+      (candidate) =>
+        candidate.request().method() === "PATCH" &&
+        /\/api\/notes\//.test(new URL(candidate.url()).pathname)
+    )
+    await dialog.getByRole("button", { name: "Сохранить заметку" }).click()
+    expect((await response).status()).toBe(200)
+    await expect(dialog).toBeHidden()
+    await expect(
+      page.getByRole("button", { name: `Открыть заметку «${updated}»` })
+    ).toBeVisible()
+    await page.reload()
+    await expect(
+      page.getByRole("button", { name: `Открыть заметку «${updated}»` })
+    ).toBeVisible()
+  })
+
+  await test.step("Подтвердить удаление", async () => {
+    await page
+      .getByRole("button", { name: `Редактировать заметку «${updated}»` })
+      .click()
+    await page
+      .getByRole("dialog", { name: "Редактировать заметку" })
+      .getByRole("button", { name: "Удалить заметку" })
+      .click()
+    const warning = page.getByRole("alertdialog", { name: "Удалить заметку?" })
+    const response = page.waitForResponse(
+      (candidate) =>
+        candidate.request().method() === "DELETE" &&
+        /\/api\/notes\//.test(new URL(candidate.url()).pathname)
+    )
+    await warning.getByRole("button", { name: "Удалить заметку" }).click()
+    expect((await response).status()).toBe(204)
+    await expect(
+      page.getByText("Заметка удалена", { exact: true })
+    ).toBeVisible()
+    await expect(page.getByText("У вас пока нет заметок")).toBeVisible()
+    await expect(
+      page.getByRole("button", { name: `Открыть заметку «${updated}»` })
+    ).toHaveCount(0)
+    await capture(page, testInfo, "note-deleted")
+  })
+})
+
+test("секретная заметка доступна только автору и скрыта из других разделов", async ({
+  account,
+  otherAccount,
+}, testInfo) => {
+  const { page } = account
+  const title = "Секретный сюрприз"
+  await page.goto("/")
+  await expect(
+    page.getByRole("heading", { name: "Главная", exact: true })
+  ).toBeVisible()
+  await openSection(page, "events")
+  const id =
+    await test.step("Создать секретную заметку с событием на сегодня", async () =>
+      createNote(page, title, true, true))
+
+  await test.step("Проверить видимость только в секретном разделе", async () => {
+    await expect(page.getByText("На этот день событий нет")).toBeVisible()
+    await expect(
+      page.getByRole("button", { name: `Открыть заметку «${title}»` })
+    ).toHaveCount(0)
+    await openSection(page, "home")
+    await expect(page.getByText("Личных заметок пока нет")).toBeVisible()
+    await expect(
+      page.getByRole("button", { name: `Открыть заметку «${title}»` })
+    ).toHaveCount(0)
+    await openSection(page, "mine")
+    await expect(page.getByText("У вас пока нет заметок")).toBeVisible()
+    await expect(
+      page.getByRole("button", { name: `Открыть заметку «${title}»` })
+    ).toHaveCount(0)
+    await openSection(page, "events")
+    await expect(page.getByText("На этот день событий нет")).toBeVisible()
+    await expect(
+      page.getByRole("button", { name: `Открыть заметку «${title}»` })
+    ).toHaveCount(0)
+    await openSection(page, "secret")
+    await expect(
+      page.getByRole("button", { name: `Открыть заметку «${title}»` })
+    ).toBeVisible()
+    await capture(page, testInfo, "secret-visible-to-owner")
+  })
+
+  await test.step("Другой пользователь не видит и не читает заметку", async () => {
+    const other = otherAccount.page
+    await other.goto("/")
+    await expect(other.getByText("Личных заметок пока нет")).toBeVisible()
+    await openSection(other, "secret")
+    await expect(other.getByText("Секретных заметок пока нет")).toBeVisible()
+    await expect(
+      other.getByRole("button", { name: `Открыть заметку «${title}»` })
+    ).toHaveCount(0)
+    const response = await otherAccount.context.request.get(`/api/notes/${id}`)
+    expect(response.status()).toBe(404)
+    expect(await response.text()).not.toContain(title)
+  })
+})
+
+test("выход отзывает сессию, заметка сохраняется для повторного входа", async ({
+  account,
+}, testInfo) => {
+  const { page, context } = account
+  const title = "Заметка после входа"
+  await page.goto("/")
+  await expect(
+    page.getByRole("heading", { name: "Главная", exact: true })
+  ).toBeVisible()
+  await createNote(page, title)
+  await openSection(page, "mine")
+  await expect(
+    page.getByRole("button", { name: `Открыть заметку «${title}»` })
+  ).toBeVisible()
+
+  await test.step("Выйти и проверить отзыв сессии", async () => {
+    await page.getByRole("button", { name: "Профиль" }).click()
+    await page.getByRole("menuitem", { name: "Профиль" }).click()
+    const response = page.waitForResponse(
+      (candidate) =>
+        new URL(candidate.url()).pathname === "/api/auth/sign-out" &&
+        candidate.request().method() === "POST"
+    )
+    await page.getByRole("button", { name: "Выйти из аккаунта" }).click()
+    expect((await response).status()).toBe(200)
+    await expect(
+      page.getByRole("heading", { name: "Вход", exact: true })
+    ).toBeVisible()
+    expect((await context.request.get("/api/notes?view=mine")).status()).toBe(
+      401
+    )
+    await page.reload()
+    await expect(
+      page.getByRole("heading", { name: "Вход", exact: true })
+    ).toBeVisible()
+  })
+
+  await test.step("Восстановить тестовую сессию и проверить сохранность", async () => {
+    await account.reauthenticate()
+    await page.goto("/")
+    await expect(
+      page.getByRole("heading", { name: "Главная", exact: true })
+    ).toBeVisible()
+    await openSection(page, "mine")
+    await expect(
+      page.getByRole("button", { name: `Открыть заметку «${title}»` })
+    ).toBeVisible()
+    await capture(page, testInfo, "note-after-reauthentication")
+  })
+})
