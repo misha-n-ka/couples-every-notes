@@ -40,7 +40,7 @@
     "human_verify_mode": "end-of-phase",
     "context_guard_mode": "warn",
     "text_mode": true,
-    "compact_content": false,
+    "compact_content": true,
     "research_before_questions": false,
     "discuss_mode": "discuss",
     "skip_discuss": false,
