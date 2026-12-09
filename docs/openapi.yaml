@@ -1,0 +1,548 @@
+openapi: 3.1.2
+info:
+  title: Couples Dashboard API
+  version: 0.1.0
+  description: |
+    API заметок, профиля, пары и сессии. Используйте origin приложения из
+    BETTER_AUTH_URL. Запросы на изменение сверяют Origin с этим значением.
+    Приватные ответы используют Cache-Control: private, no-store.
+servers:
+  - url: /
+    description: Origin приложения
+security:
+  - sessionCookie: []
+  - localSessionCookie: []
+tags:
+  - name: Notes
+    description: Личные и общие заметки и события
+  - name: Profile
+    description: Имя пользователя
+  - name: Pair
+    description: Членство и приглашения
+  - name: Auth
+    description: Вход через Яндекс ID и управление сессией
+  - name: Health
+    description: Состояние HTTP-сервера
+
+paths:
+  /api/notes:
+    get:
+      operationId: listNotes
+      tags: [Notes]
+      summary: Получить доступные заметки
+      parameters:
+        - name: view
+          in: query
+          schema:
+            type: string
+            enum: [mine, secret, shared, home, events]
+            default: mine
+      responses:
+        "200":
+          description: Заметки выбранного раздела
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [notes]
+                properties:
+                  notes:
+                    type: array
+                    maxItems: 1000
+                    items:
+                      $ref: "#/components/schemas/Note"
+        "400": { $ref: "#/components/responses/BadRequest", description: INVALID_NOTE_VIEW }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { $ref: "#/components/responses/Conflict", description: NOTE_LIST_LIMIT_EXCEEDED }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    post:
+      operationId: createNote
+      tags: [Notes]
+      summary: Создать заметку
+      parameters:
+        - $ref: "#/components/parameters/SessionView"
+      requestBody:
+        required: true
+        description: Максимальный размер JSON-тела 32 КиБ.
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NoteCreate"
+      responses:
+        "200": { $ref: "#/components/responses/Note", description: Повтор операции с тем же ключом и содержимым }
+        "201": { $ref: "#/components/responses/Note", description: Заметка создана }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409":
+          $ref: "#/components/responses/Conflict"
+          description: SESSION_CHANGED, PAIR_REQUIRED, NOTE_OPERATION_CONFLICT или NOTE_LIMIT_REACHED.
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429":
+          description: NOTE_RATE_LIMITED
+          headers:
+            Retry-After:
+              schema: { type: integer, const: 60 }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "503": { $ref: "#/components/responses/Unavailable", description: NOTE_CREATE_FAILED }
+  /api/notes/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      operationId: getNote
+      tags: [Notes]
+      summary: Получить заметку
+      responses:
+        "200": { $ref: "#/components/responses/Note" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NoteNotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    patch:
+      operationId: updateNote
+      tags: [Notes]
+      summary: Изменить заметку
+      parameters:
+        - $ref: "#/components/parameters/SessionView"
+      requestBody:
+        required: true
+        description: Максимальный размер JSON-тела 32 КиБ.
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NotePatch"
+      responses:
+        "200": { $ref: "#/components/responses/Note" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden", description: INVALID_ORIGIN или NOTE_EDIT_FORBIDDEN }
+        "404": { $ref: "#/components/responses/NoteNotFound" }
+        "409": { $ref: "#/components/responses/Conflict", description: SESSION_CHANGED }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "503": { $ref: "#/components/responses/Unavailable", description: NOTE_UPDATE_FAILED }
+    delete:
+      operationId: deleteNote
+      tags: [Notes]
+      summary: Удалить заметку
+      parameters:
+        - $ref: "#/components/parameters/SessionView"
+      responses:
+        "204": { description: Заметка удалена }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NoteNotFound" }
+        "409": { $ref: "#/components/responses/Conflict", description: SESSION_CHANGED }
+        "503": { $ref: "#/components/responses/Unavailable", description: NOTE_DELETE_FAILED }
+  /api/profile:
+    get:
+      operationId: getProfile
+      tags: [Profile]
+      summary: Получить отображаемое имя
+      responses:
+        "200": { $ref: "#/components/responses/Profile" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "503": { $ref: "#/components/responses/Unavailable", description: PROFILE_UNAVAILABLE }
+    patch:
+      operationId: updateProfile
+      tags: [Profile]
+      summary: Изменить отображаемое имя
+      parameters:
+        - $ref: "#/components/parameters/SessionView"
+      requestBody:
+        required: true
+        description: Максимальный размер JSON-тела 2 КиБ.
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Profile" }
+      responses:
+        "200": { $ref: "#/components/responses/Ok" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict", description: SESSION_CHANGED }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "503": { $ref: "#/components/responses/Unavailable", description: PROFILE_UNAVAILABLE }
+  /api/pair:
+    get:
+      operationId: getPair
+      tags: [Pair]
+      summary: Получить статус пары
+      responses:
+        "200":
+          description: Текущая пара и возможность отправить приглашение
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [pair, canInvite]
+                properties:
+                  canInvite: { type: boolean }
+                  pair:
+                    type: [object, "null"]
+                    required: [id, role, hasPartner]
+                    properties:
+                      id: { type: string, format: uuid }
+                      role: { enum: [owner, partner] }
+                      hasPartner: { type: boolean }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/pair/invite:
+    post:
+      operationId: invitePartner
+      tags: [Pair]
+      summary: Пригласить партнёра
+      parameters:
+        - $ref: "#/components/parameters/SessionView"
+      requestBody:
+        required: true
+        description: Максимальный размер JSON-тела 1 КиБ.
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email]
+              properties:
+                email: { type: string, format: email, maxLength: 254 }
+      responses:
+        "200": { $ref: "#/components/responses/Ok", description: Приглашение создано, отправка письма запланирована }
+        "400": { $ref: "#/components/responses/BadRequest", description: INVALID_INPUT или PAIR_SELF_INVITE }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden", description: INVALID_ORIGIN или PAIR_ACCESS_DENIED }
+        "409": { $ref: "#/components/responses/Conflict", description: SESSION_CHANGED или PAIR_FULL }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/ValidationFailed", description: INVALID_INPUT или INVALID_EMAIL }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/pair/accept:
+    post:
+      operationId: acceptInvitation
+      tags: [Pair]
+      summary: Принять приглашение
+      parameters:
+        - $ref: "#/components/parameters/SessionView"
+      requestBody:
+        required: true
+        description: Максимальный размер JSON-тела 1 КиБ.
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [token]
+              properties:
+                token: { type: string, pattern: "^[a-f0-9]{64}$" }
+      responses:
+        "200": { $ref: "#/components/responses/Ok" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound", description: INVITE_UNAVAILABLE }
+        "409": { $ref: "#/components/responses/Conflict", description: SESSION_CHANGED }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/auth/sign-in/social:
+    post:
+      operationId: signInWithYandex
+      tags: [Auth]
+      summary: Начать вход через Яндекс ID
+      security: []
+      requestBody:
+        $ref: "#/components/requestBodies/Auth"
+      responses:
+        "200": { $ref: "#/components/responses/OAuthStart" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden", description: INVALID_INPUT при неверном Origin }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "429": { $ref: "#/components/responses/AuthRateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable", description: AUTH_UNAVAILABLE }
+  /api/auth/link-social:
+    post:
+      operationId: linkYandexAccount
+      tags: [Auth]
+      summary: Начать привязку Яндекс ID к текущему аккаунту
+      parameters:
+        - $ref: "#/components/parameters/SessionView"
+      requestBody:
+        $ref: "#/components/requestBodies/Auth"
+      responses:
+        "200": { $ref: "#/components/responses/OAuthStart" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden", description: INVALID_INPUT при неверном Origin }
+        "409": { $ref: "#/components/responses/Conflict", description: SESSION_CHANGED }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "429": { $ref: "#/components/responses/AuthRateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable", description: AUTH_UNAVAILABLE }
+  /api/auth/callback/yandex:
+    get:
+      operationId: yandexCallback
+      tags: [Auth]
+      summary: Завершить OAuth-вход
+      description: На этот URL браузер перенаправляет Яндекс. Better Auth проверяет OAuth state.
+      security: []
+      parameters:
+        - { name: code, in: query, schema: { type: string }, description: Код при успешном входе }
+        - { name: state, in: query, schema: { type: string }, description: Состояние OAuth-запроса }
+        - { name: error, in: query, schema: { type: string }, description: Код отказа OAuth }
+      responses:
+        "3XX":
+          description: Редирект на origin приложения. При ошибке сервер отвечает 302 на /?error=oauth.
+          headers:
+            Location:
+              schema: { type: string, format: uri }
+  /api/auth/get-session:
+    get:
+      operationId: getSession
+      tags: [Auth]
+      summary: Проверить состояние входа
+      security:
+        - {}
+        - sessionCookie: []
+        - localSessionCookie: []
+      responses:
+        "200":
+          description: Состояние текущей сессии
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    required: [signedIn]
+                    properties:
+                      signedIn: { const: false }
+                  - type: object
+                    required: [signedIn, sessionView]
+                    properties:
+                      signedIn: { const: true }
+                      sessionView: { type: string }
+        "503": { $ref: "#/components/responses/Unavailable", description: AUTH_UNAVAILABLE }
+  /api/auth/sign-out:
+    post:
+      operationId: signOut
+      tags: [Auth]
+      summary: Отозвать текущую сессию
+      parameters:
+        - $ref: "#/components/parameters/SessionView"
+      requestBody:
+        $ref: "#/components/requestBodies/Auth"
+      responses:
+        "200": { $ref: "#/components/responses/Ok" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden", description: INVALID_INPUT при неверном Origin }
+        "409": { $ref: "#/components/responses/Conflict", description: SESSION_CHANGED }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "503": { $ref: "#/components/responses/Unavailable", description: AUTH_UNAVAILABLE }
+  /api/health:
+    get:
+      operationId: healthCheck
+      tags: [Health]
+      summary: Проверить ответ HTTP-сервера
+      description: Проверка доступна без сессии и не обращается к PostgreSQL или Яндексу.
+      security: []
+      responses:
+        "200": { $ref: "#/components/responses/Ok" }
+
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: __Secure-better-auth.session_token
+      description: Сессионная cookie Better Auth на HTTPS.
+    localSessionCookie:
+      type: apiKey
+      in: cookie
+      name: better-auth.session_token
+      description: Сессионная cookie Better Auth в локальном HTTP-окружении.
+  parameters:
+    SessionView:
+      name: X-Session-View
+      in: header
+      required: true
+      description: Значение sessionView из GET /api/auth/get-session для текущей cookie-сессии.
+      schema: { type: string }
+  requestBodies:
+    Auth:
+      required: true
+      description: Передайте пустой JSON-объект. Параметры OAuth определяет сервер. Максимальный размер тела 4 КиБ.
+      content:
+        application/json:
+          schema: { type: object }
+          example: {}
+  responses:
+    Note:
+      description: Данные заметки
+      headers:
+        X-Session-View:
+          schema: { type: string }
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [note]
+            properties:
+              note: { $ref: "#/components/schemas/Note" }
+    Profile:
+      description: Профиль пользователя
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Profile" }
+    OAuthStart:
+      description: URL для перехода к Яндекс ID
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [url]
+            properties:
+              url: { type: string, format: uri }
+    Ok:
+      description: Операция выполнена
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [ok]
+            properties:
+              ok: { const: true }
+    BadRequest:
+      description: Неверный запрос
+      content: &errorContent
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unauthorized:
+      description: AUTH_REQUIRED
+      content: *errorContent
+    Forbidden:
+      description: INVALID_ORIGIN
+      content: *errorContent
+    NoteNotFound:
+      description: NOTE_NOT_FOUND для отсутствующей или недоступной заметки.
+      content: *errorContent
+    NotFound:
+      description: Ресурс недоступен
+      content: *errorContent
+    Conflict:
+      description: Конфликт с текущим состоянием
+      content: *errorContent
+    PayloadTooLarge:
+      description: INVALID_INPUT, превышен максимальный размер JSON-тела.
+      content: *errorContent
+    UnsupportedMediaType:
+      description: INVALID_INPUT, требуется Content-Type application/json.
+      content: *errorContent
+    ValidationFailed:
+      description: Поля не прошли валидацию
+      content: *errorContent
+    AuthRateLimited:
+      description: AUTH_UNAVAILABLE, превышен лимит запросов авторизации.
+      content: *errorContent
+    Unavailable:
+      description: Сервис временно недоступен
+      content: *errorContent
+  schemas:
+    Error:
+      type: object
+      required: [code]
+      properties:
+        code: { type: string }
+        fields:
+          type: object
+          additionalProperties: false
+          properties:
+            title: { $ref: "#/components/schemas/NoteFieldError" }
+            description: { $ref: "#/components/schemas/NoteFieldError" }
+            link: { $ref: "#/components/schemas/NoteFieldError" }
+    NoteFieldError:
+      type: string
+      enum: [REQUIRED, TOO_LONG, INVALID_TEXT, INVALID_URL]
+    Profile:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 80 }
+    NoteFields:
+      type: object
+      properties:
+        title: { type: string, minLength: 1, maxLength: 120 }
+        description: { type: string, minLength: 1, maxLength: 4000 }
+        link:
+          type: [string, "null"]
+          maxLength: 2048
+          description: Ссылка HTTP(S). Пустая строка очищает ссылку.
+        visibility: { type: string, enum: [private, shared] }
+        isSecret: { type: boolean }
+        schedule: { $ref: "#/components/schemas/Schedule" }
+    NoteCreate:
+      allOf:
+        - $ref: "#/components/schemas/NoteFields"
+        - type: object
+          required: [title, description, operationKey]
+          properties:
+            operationKey:
+              type: string
+              format: uuid
+              description: Ключ повторной отправки одной операции.
+            link: { type: string }
+            visibility: { default: private }
+            isSecret:
+              description: По умолчанию true для личной заметки и false для общей. Общая заметка не может быть секретной.
+      unevaluatedProperties: false
+    NotePatch:
+      $ref: "#/components/schemas/NoteFields"
+      description: При передаче visibility оно должно совпадать с исходным. null в link или schedule очищает поле.
+      minProperties: 1
+      unevaluatedProperties: false
+    Note:
+      allOf:
+        - $ref: "#/components/schemas/NoteFields"
+        - type: object
+          required: [id, title, description, link, visibility, isSecret, schedule, canEdit]
+          properties:
+            id: { type: string, format: uuid }
+            canEdit: { type: boolean }
+    Schedule:
+      oneOf:
+        - { type: "null" }
+        - type: object
+          additionalProperties: false
+          required: [kind, date]
+          properties:
+            kind: { const: all-day }
+            date: { type: string, format: date }
+        - type: object
+          additionalProperties: false
+          required: [kind, start, end, timeZone]
+          properties:
+            kind: { const: timed }
+            start: { $ref: "#/components/schemas/LocalDateTime" }
+            end:
+              $ref: "#/components/schemas/LocalDateTime"
+              description: Локальные дата и время окончания. Окончание должно быть позже начала.
+            timeZone:
+              type: string
+              maxLength: 64
+              example: Europe/Moscow
+              description: Часовой пояс для обеих дат.
+    LocalDateTime:
+      type: string
+      pattern: '^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d$'
+      example: "2027-01-12T18:30"

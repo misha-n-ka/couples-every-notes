@@ -51,8 +51,11 @@ function access(userId: string) {
   return { mine, shared, read: or(mine, shared), edit: or(mine, shared) }
 }
 
-function readableNotes(canEdit: ReturnType<typeof access>["edit"]) {
-  return db
+function readableNotes(
+  tx: Transaction,
+  canEdit: ReturnType<typeof access>["edit"]
+) {
+  return tx
     .select({
       ...noteFields,
       canEdit: sql<boolean>`coalesce(${canEdit}, false)`,
@@ -60,6 +63,17 @@ function readableNotes(canEdit: ReturnType<typeof access>["edit"]) {
     .from(notes)
     .innerJoin(profiles, eq(notes.authorProfileId, profiles.id))
     .leftJoin(pairs, eq(notes.pairId, pairs.id))
+}
+
+type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0]
+type Identity = { userId: string; sessionId: string }
+
+async function setNoteAccess(tx: Transaction, userId: string) {
+  // Both settings expire before this connection returns to the pool.
+  await tx.execute(sql`set local role couples_notes_rls`)
+  await tx.execute(
+    sql`select set_config('couples.auth_user_id', ${userId}, true)`
+  )
 }
 
 export function listNotes(userId: string, view: NoteView) {
@@ -75,22 +89,25 @@ export function listNotes(userId: string, view: NoteView) {
       isNotNull(notes.schedule)
     ),
   }[view]
-  return readableNotes(accessRules.edit)
-    .where(filter)
-    .orderBy(desc(notes.createdAt), desc(notes.id))
-    .limit(1001)
+  return db.transaction(async (tx) => {
+    await setNoteAccess(tx, userId)
+    return readableNotes(tx, accessRules.edit)
+      .where(filter)
+      .orderBy(desc(notes.createdAt), desc(notes.id))
+      .limit(1001)
+  })
 }
 
-export async function getNote(userId: string, id: string) {
+export function getNote(userId: string, id: string) {
   const accessRules = access(userId)
-  const [note] = await readableNotes(accessRules.edit)
-    .where(and(eq(notes.id, id), accessRules.read))
-    .limit(1)
-  return note
+  return db.transaction(async (tx) => {
+    await setNoteAccess(tx, userId)
+    const [note] = await readableNotes(tx, accessRules.edit)
+      .where(and(eq(notes.id, id), accessRules.read))
+      .limit(1)
+    return note
+  })
 }
-
-type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0]
-type Identity = { userId: string; sessionId: string }
 
 async function lockSession(tx: Transaction, { userId, sessionId }: Identity) {
   // Keep revocation ordered with note writes on the same session row.
@@ -162,6 +179,7 @@ export function createNote(identity: Identity, input: PrivateNoteInput) {
       .where(eq(profiles.id, profile.id))
       .for("update")
 
+    await setNoteAccess(tx, identity.userId)
     const [existing] = await tx
       .select({ ...noteFields, pairId: notes.pairId })
       .from(notes)
@@ -247,11 +265,11 @@ export function updateNote(identity: Identity, id: string, input: NotePatch) {
     if (!profile) return { status: 404 } as const
 
     const pair = await lockPair(tx, profile.id)
+    await setNoteAccess(tx, identity.userId)
     const [existing] = await tx
       .select({
         ...noteFields,
         authorProfileId: notes.authorProfileId,
-        pairId: notes.pairId,
       })
       .from(notes)
       .where(and(eq(notes.id, id), mutationAccess(profile.id, pair)))
@@ -274,11 +292,10 @@ export function updateNote(identity: Identity, id: string, input: NotePatch) {
       return { status: 422, code: "INVALID_VISIBILITY" } as const
     }
 
-    // Keeping an existing permission also keeps its original audience.
-    const pairId = existing.pairId
+    const { title, description, link, schedule } = input
     const [note] = await tx
       .update(notes)
-      .set({ ...input, visibility, isSecret, pairId })
+      .set({ title, description, link, schedule, isSecret })
       .where(eq(notes.id, id))
       .returning(noteFields)
     if (!note) throw new Error("NOTE_WRITE_UNCONFIRMED")
@@ -317,6 +334,7 @@ export function deleteNote(identity: Identity, id: string) {
     if (!profile) return { status: 404 } as const
 
     const pair = await lockPair(tx, profile.id)
+    await setNoteAccess(tx, identity.userId)
     const [deleted] = await tx
       .delete(notes)
       .where(and(eq(notes.id, id), mutationAccess(profile.id, pair)))

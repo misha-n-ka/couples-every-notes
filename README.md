@@ -38,5 +38,9 @@
 
 - [Описание продукта](.planning/PROJECT.md)
 - [Требования](.planning/REQUIREMENTS.md)
+- [Архитектура и модель данных](architecture.md)
+- [Спецификация HTTP API (OpenAPI)](docs/openapi.yaml)
+- [Использование спецификации и CORS](docs/api.md)
+- [Приёмка PostgreSQL, RLS и MCP](docs/database-acceptance.md)
 - [Дорожная карта](.planning/ROADMAP.md)
 - [UX и дизайн-система](design.md)
