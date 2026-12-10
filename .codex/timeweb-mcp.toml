@@ -1,0 +1,32 @@
+[[sources]]
+id = "timeweb"
+dsn = "${COUPLES_MCP_DATABASE_URL}"
+sslmode = "verify-full"
+sslrootcert = "${COUPLES_MCP_CA_FILE}"
+connection_timeout = 5
+query_timeout = 5
+lazy = true
+
+[[tools]]
+name = "inspect_timeweb_postgres"
+source = "timeweb"
+description = "Check the PostgreSQL connection, TLS, and note RLS metadata."
+readonly = true
+statement = """
+SELECT current_database() AS database,
+       current_user AS role,
+       current_setting('server_version') AS version,
+       (SELECT ssl FROM pg_catalog.pg_stat_ssl WHERE pid = pg_backend_pid()) AS tls,
+       note.relrowsecurity AS note_rls_enabled,
+       ARRAY(SELECT policyname::text
+             FROM pg_catalog.pg_policies
+             WHERE schemaname = 'public' AND tablename = 'note'
+             ORDER BY policyname) AS note_policies,
+       EXISTS(SELECT 1 FROM pg_catalog.pg_roles
+              WHERE rolname = 'couples_notes_rls') AS note_rls_role_exists,
+       has_any_column_privilege(note.oid, 'SELECT') AS note_select_granted
+FROM (SELECT 1) AS probe
+LEFT JOIN pg_catalog.pg_namespace AS app_schema ON app_schema.nspname = 'public'
+LEFT JOIN pg_catalog.pg_class AS note
+  ON note.relnamespace = app_schema.oid AND note.relname = 'note'
+"""

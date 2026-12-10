@@ -17,16 +17,20 @@ branch_protection_verified: false
 
 ## 1. Целевая схема
 
-Один `.github/workflows/ci.yml`, четыре логических job. Сначала быстрые проверки; после их успеха параллельно запускаются два независимых e2e-прогона и сборка образа. Итоговый `ci-gate` разрешает merge только при успехе всех проверок.
+Один `.github/workflows/ci.yml`, четыре логических job. Уточнение пользователя от 2026-12-08: после checks сначала собирается Docker-образ, затем оба e2e-прогона проверяют именно этот результат сборки. Образ передаётся между jobs как artifact с проверкой image ID. [План уточнения и результаты](../20261208-production-e2e/PLAN.md).
 
 ```text
 PR в любую ветку / push в main / ручной запуск
                        ↓
                      checks
                        ↓
-          ┌────────────┼────────────┐
-     e2e: guest    e2e: flows     build
-          └────────────┼────────────┘
+                     build
+                       ↓
+                 image artifact
+                       ↓
+          ┌────────────┴────────────┐
+     e2e: guest                e2e: flows
+          └────────────┬────────────┘
                    ci-gate
                        ↓
              разрешён merge в main
@@ -38,9 +42,9 @@ Jobs — отдельные машины исполнения, actions — го�
 
 | Job | Проверки | Зависимость / лимит |
 | --- | --- | --- |
-| `checks` | ESLint → генерация route types → TypeScript → текущие 42 unit/security теста → полный аудит зависимостей | Первая; 15 минут |
-| `e2e` с matrix `guest`, `flows` | Гостевые 4 теста и 3 ключевых сценария Chromium/Next.js/PostgreSQL | После `checks`, каждый набор на своей VM; 20 минут |
-| `build` | Production-образ из существующего Dockerfile | После `checks`, параллельно e2e; 30 минут |
+| `checks` | ESLint → генерация route types → TypeScript → unit/security/regression тесты → полный аудит зависимостей | Первая; 15 минут |
+| `e2e` с matrix `guest`, `flows` | Гостевые 4 теста и 3 ключевых сценария Chromium/production Next.js/PostgreSQL | После `build`, каждый набор на своей VM с тем же image ID; 20 минут |
+| `build` | Production-образ из существующего Dockerfile, tar artifact и image/artifact ID в outputs | После `checks`, до e2e; 30 минут |
 | `ci-gate` | Проверка результатов `checks`, всей e2e-matrix и `build` | Всегда после предыдущих jobs; 2 минуты |
 
 Количество тестов — текущий baseline, не жёсткая проверка количества в CI. Следующие тесты должны автоматически попадать в соответствующий набор.
@@ -55,6 +59,7 @@ Jobs — отдельные машины исполнения, actions — го�
 | [actions/setup-node](https://github.com/actions/setup-node) | v7 | Установить Node.js 24, совпадающий с Dockerfile |
 | [pnpm/action-setup](https://github.com/pnpm/action-setup) | v6 | Установить pnpm 12.21.0 и кешировать pnpm store |
 | [actions/upload-artifact](https://github.com/actions/upload-artifact) | v7 | Сохранить HTML-отчёт, traces и screenshots каждого e2e-набора |
+| [actions/download-artifact](https://github.com/actions/download-artifact) | v8 | Получить образ текущего build по artifact ID |
 
 Runner: стандартная VM `ubuntu-24.04`. Docker в ней уже есть; отдельный self-hosted runner или `services.postgres` не нужны: существующий flow-runner сам создаёт и удаляет отдельную PostgreSQL.
 
@@ -114,7 +119,7 @@ pnpm audit
 
 ### e2e
 
-Использовать `strategy.matrix.suite: [guest, flows]`, `fail-fast: false` и `needs: checks`. После обычной установки пакетов:
+Использовать `strategy.matrix.suite: [guest, flows]`, `fail-fast: false` и `needs: build`. Скачать tar по `needs.build.outputs.artifact_id`, выполнить `docker load`, сверить image ID с `needs.build.outputs.image_id`. После обычной установки пакетов:
 
 ```bash
 pnpm exec playwright install --with-deps chromium
@@ -124,14 +129,13 @@ pnpm exec playwright install --with-deps chromium
 
 ```bash
 # guest
-pnpm test:e2e --fail-on-flaky-tests
+pnpm test:e2e:production guest --fail-on-flaky-tests
 
 # flows — на другой VM
-docker info
-pnpm test:e2e:flows --fail-on-flaky-tests
+pnpm test:e2e:production flows --fail-on-flaky-tests
 ```
 
-Playwright сам запускает и останавливает Next.js. Flow-runner создаёт одноразовую БД, применяет миграции и удаляет контейнер. API заметок реальные, успешный внешний Yandex OAuth не является частью этого набора. Рабочие env/DB не копируются в CI. Исторический `pnpm test:phase2` не запускать: он описывает прежнюю авторизацию по паролю.
+Production-runner создаёт одноразовые сеть/БД/app, применяет миграции из образа и запускает production `next start`; Playwright не поднимает dev-сервер. Контейнеры и сеть удаляются после тестов. Из-за loopback HTTP runner обходит только публичный deployment-env preflight командой старта; сам валидатор и production-код не меняются. API заметок реальные, успешный внешний Yandex OAuth не является частью этого набора. Рабочие env/DB не копируются в CI. Исторический `pnpm test:phase2` не запускать: он описывает прежнюю авторизацию по паролю.
 
 В текущем Playwright config для CI уже установлены один worker, две повторные попытки и запрет `test.only`. Проверенный установленным CLI флаг `--fail-on-flaky-tests` оставляет retries для диагностики, но не разрешает merge тесту, прошедшему только с повторной попытки.
 
@@ -139,13 +143,13 @@ Playwright сам запускает и останавливает Next.js. Flow
 
 ### build
 
-На отдельной VM после `checks` собрать существующий Dockerfile:
+На отдельной VM после `checks`, перед e2e, собрать существующий Dockerfile:
 
 ```bash
 docker build --tag couples-dashboard:ci .
 ```
 
-Dockerfile сам задаёт build-time заглушки, собирает Next.js и отделяет runtime без devDependencies. Production-ключи и база для этого не нужны. Образ нужен для проверки сборки PR; публикация в registry в этом варианте пайплайна не требуется. Сам план не является выполнением или разрешением локальной production-сборки.
+Dockerfile сам задаёт build-time заглушки, собирает Next.js и отделяет runtime без devDependencies. Production-ключи и база для этого не нужны. Сохранить образ через `docker save`, загрузить tar через upload-artifact с хранением 1 день, передать image ID и artifact ID через outputs. Публикация в registry не требуется. Пользователь отдельно разрешил локальную production-сборку для проверки этого уточнения.
 
 ## 5. Сделать обязательный ci-gate
 
@@ -209,12 +213,12 @@ ci-gate:
 ## 9. Порядок внедрения и затрагиваемые файлы
 
 1. Согласовать этот план.
-2. Реализовать `.github/workflows/ci.yml`, выбрать и проверить SHA четырёх actions; при необходимости добавить packageManager в package.json. Сохранить все существующие изменения пунктов 2 и 4.
+2. Реализовать `.github/workflows/ci.yml`, выбрать и проверить SHA используемых actions, включая передачу образа; при необходимости добавить packageManager в package.json. Сохранить все существующие изменения пунктов 2 и 4.
 3. Проверить YAML и diff. Локальную production-сборку выполнять только после явного разрешения. Не менять staging/не делать commit/push без отдельного поручения.
 4. По разрешению пользователя опубликовать PR, выполнить GitHub-прогоны и включить защиту main с администраторскими правами.
 5. Провести негативную приёмку и сохранить SUMMARY/ссылки на доказательства; обновить STATE.md. Следующие фазы GSD автоматически не запускать.
 
-Первоначальный этап планирования завершён без запуска CI. По поручению от 2026-12-08 workflow добавлен локально; правила GitHub и деплой не менялись. Локальная production-сборка не разрешена и не запускалась. Внешние шаги приёмки остаются открытыми.
+Первоначальный этап планирования завершён без запуска CI. По поручению от 2026-12-08 workflow добавлен, затем коммит `f19ba63` отправлен в `develop`; пользователь подтвердил запуск GitHub CI. Следующим поручением согласован production-e2e и отдельно разрешена локальная Docker-сборка. Правила GitHub и деплой агентом не менялись; внешние шаги приёмки остаются открытыми.
 
 ## Официальные источники
 

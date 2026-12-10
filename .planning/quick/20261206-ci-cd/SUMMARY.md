@@ -8,7 +8,7 @@ branch_protection_verified: false
 
 # GitHub Actions: локальная конфигурация готова
 
-По поручению пользователя добавлен `.github/workflows/ci.yml` из согласованного плана. Workflow запускается на каждый PR, push в `main` и вручную. Сначала checks: lint, route typegen, typecheck, unit/security tests и audit. Затем параллельно e2e-matrix guest/flows и Docker build; итоговый `ci-gate` требует success всех зависимостей. Отчёты e2e загружаются раздельно на 7 дней также при отказе теста.
+По поручению пользователя добавлен `.github/workflows/ci.yml` из согласованного плана. Workflow запускается на каждый PR, push в `main` и вручную. Сначала checks: lint, route typegen, typecheck, unit/security tests и audit. По последующему уточнению пользователя схема изменена на `checks → build → e2e-matrix guest/flows → ci-gate`: браузерные тесты получают результат Docker-сборки по image/artifact ID. [Реализация и проверка production-e2e](../20261208-production-e2e/SUMMARY.md). Отчёты e2e загружаются раздельно на 7 дней также при отказе теста.
 
 ## Готовые actions
 
@@ -24,6 +24,8 @@ Refs проверены 2026-12-08 через `git ls-remote` официальн
 Node.js CI закреплён на линии 24; pnpm — 12.21.0 в workflow и поле packageManager. При загрузке указанной версии pnpm добавил служебный YAML-документ packageManagerDependencies в lockfile с integrity платформенных пакетов самого менеджера. Зависимости приложения не обновлялись; подготовленные security overrides сохранены.
 
 ## Выполненные проверки
+
+Таблица ниже сохраняет результаты первоначального добавления CI. Последующая production-сборка, 7 браузерных тестов и 46 unit/regression-тестов описаны в связанном отчёте production-e2e.
 
 | Проверка | Результат |
 | --- | --- |

@@ -16,7 +16,7 @@
     {
       "number": "3",
       "name": "Приглашение партнёра и общие заметки",
-      "status": "in_progress"
+      "status": "pending"
     },
     {
       "number": "4",
@@ -35,9 +35,9 @@
     }
   ],
   "next": {
-    "command": "$gsd-progress --next",
-    "label": "Advance to the next step (plan phase 03)",
-    "reason": "Phase 2 of 5 — needs a plan"
+    "command": "$gsd-resume-work",
+    "label": "Resume work",
+    "reason": "Work is paused — pick up where you left off"
   },
-  "updated_at": "2026-12-04T17:56:34.113Z"
+  "updated_at": "2026-12-09T17:04:04.930Z"
 }
