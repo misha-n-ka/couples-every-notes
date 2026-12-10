@@ -1,6 +1,6 @@
 # Приёмка PostgreSQL, RLS и MCP
 
-Проверка от 9 декабря 2026 года выполнена на одноразовой локальной PostgreSQL 17.12 с синтетическими данными.
+Локальная проверка RLS от 9 декабря 2026 года выполнена на одноразовой PostgreSQL 17.12 с синтетическими данными. Подключение агента к облачной PostgreSQL Timeweb проверено отдельным запросом к метаданным.
 
 ## Подключение агента по MCP
 
@@ -40,9 +40,77 @@ FROM pg_class c WHERE c.oid = 'public.note'::regclass;
 
 ## Подключение к PostgreSQL на Timeweb
 
-По данным владельца проекта, кластер Timeweb доступен по публичному IPv4. Для внешнего подключения MCP можно использовать домен кластера с TLS и доверенным CA из вкладки «Подключение» Timeweb. Инструкция по развёртыванию приложения предусматривает подключение по приватному адресу. [Подключение к PostgreSQL на Timeweb](https://timeweb.cloud/docs/dbaas/postgresql/connect-to-database) · [Развёртывание приложения](deployment.md#база-и-переменные-окружения).
+Публичный порт PostgreSQL на Timeweb доступен с машины агента. Сервер принял запрос на TLS, но предъявленный сертификат не содержит публичный IPv4. Для внешнего MCP-подключения с проверкой имени хоста используйте домен и CA-сертификат из вкладки «Подключение» Timeweb. Инструкция по развёртыванию приложения предусматривает подключение по приватному адресу. [Подключение к PostgreSQL на Timeweb](https://timeweb.cloud/docs/dbaas/postgresql/connect-to-database) · [Развёртывание приложения](deployment.md#база-и-переменные-окружения).
 
-Фактический MCP-сеанс с этим кластером пока не проверен. Чтобы подтвердить подключение, достаточно отдельного непривилегированного логина и вызова `query` с `SELECT current_database(), current_user`. Если запрос возвращает имя базы и пользователя, MCP-сервер смог подключиться и выполнить SQL.
+Для проверки подготовлена [конфигурация DBHub](../.codex/timeweb-mcp.toml) с одним инструментом `inspect_timeweb_postgres`. Он возвращает имя базы, роль, версию PostgreSQL, признак TLS и состояние RLS из системного каталога. Для подключения используется `verify-full`, который проверяет сертификат и имя хоста. [Настройки DBHub](https://github.com/bytebase/dbhub/blob/main/docs/config/toml.mdx).
+
+### Что можно проверить через MCP
+
+- Подключение агента к Timeweb. Вызов `inspect_timeweb_postgres` подтверждает вход, возвращает имя базы, роль и версию PostgreSQL.
+- TLS. В ответе `tls: true` подтверждает шифрование сеанса. Настройка `verify-full` проверяет сертификат и имя хоста при подключении.
+- RLS таблицы `note`. Поле `note_rls_enabled` показывает, включены ли ограничения на строки. `note_policies` перечисляет политики, а `note_rls_role_exists` показывает наличие роли приложения `couples_notes_rls`.
+- Права подключения агента. Поле `note_select_granted` показывает, есть ли у роли MCP право читать хотя бы один столбец `note`.
+
+Инструмент выполняет фиксированный запрос к системному каталогу. Негативная проверка доступа пользователей приложения использует отдельный [SQL-тест](../scripts/check-note-rls.sql) и роль приложения.
+
+### Результат облачной проверки
+
+Проверка CA и имени хоста Timeweb прошла, сервер согласовал TLS 1.3. Агент получил пароль из Связки ключей macOS и вызвал `inspect_timeweb_postgres` через DBHub MCP. Фактический ответ повторной проверки от 10 декабря 2026 года:
+
+```json
+{
+  "database": "default_db",
+  "role": "couples_mcp_probe",
+  "version": "17.12 (Ubuntu 17.12-1.pgdg24.04+1)",
+  "tls": true,
+  "note_rls_enabled": false,
+  "note_policies": [],
+  "note_rls_role_exists": false,
+  "note_select_granted": false
+}
+```
+
+На момент проверки в Timeweb таблица `note` существовала с выключенным RLS. В каталоге отсутствовали её политики и роль `couples_notes_rls`. Ветка `main` на GitHub указывала на `d1fbfca` и содержала миграции только до `0001`. По настройкам проекта Timeweb развёртывается из `main`, а `pnpm start` применяет миграции из образа. Миграция `0002` находится в коммите `93e014f`, которого ещё нет в `main`. [Настройки ветки и запуска](deployment.md) · [Миграция RLS](../drizzle/0002_note_row_security.sql).
+
+Негативный SQL-тест с включённым RLS выполнен в одноразовой локальной базе, описанной ниже.
+
+### Логин для проверки на Timeweb
+
+Подключитесь администратором к нужной базе в `psql` и создайте отдельный логин `couples_mcp_probe`. Замените `your_database` на имя этой базы. Доступа к таблицам приложения для проверки не требуется. Команда `\password` запросит пароль интерактивно. [Роли в Timeweb](https://timeweb.cloud/docs/dbaas/postgresql/users-and-privileges) · [Команды psql](https://www.postgresql.org/docs/17/app-psql.html).
+
+```sql
+CREATE ROLE couples_mcp_probe LOGIN NOINHERIT
+  NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+GRANT CONNECT ON DATABASE "your_database" TO couples_mcp_probe;
+ALTER ROLE couples_mcp_probe SET default_transaction_read_only = on;
+\password couples_mcp_probe
+```
+
+Откройте в Timeweb «Базы данных → нужный кластер → Подключение». В списке «Способ подключения» выберите «Командная строка». В отдельном списке «Тип подключения» выберите «Домен». Домен и порт возьмите из команды подключения. CA-файл доступен по ссылке «Скачать сертификат», которая ведёт на публичный корневой сертификат Timeweb. В `COUPLES_MCP_CA_FILE` укажите абсолютный путь к нему. [Настройка TLS в Timeweb](https://timeweb.cloud/docs/dbaas/postgresql/connect-to-database#настройка-подключения-по-tls) · [Корневой сертификат Timeweb](https://st.timeweb.com/cloud-static/ca.crt).
+
+При включении защищённого подключения панель предупреждает о смене реквизитов и возможном разрыве соединений. Перед переключением рабочего кластера нужно сверить, как это затронет приватный адрес и `DATABASE_URL` приложения, а также другие подключённые клиенты.
+
+### Пароль в Связке ключей macOS
+
+В приложении «Связка ключей» создайте запись пароля в связке «Вход». Имя записи — `couples-dashboard-timeweb-mcp`, учётная запись — `couples_mcp_probe`. Укажите пароль этого пользователя PostgreSQL. В URL ниже оставьте имя пользователя и адрес базы. [Создание записи пароля в Связке ключей](https://support.apple.com/guide/keychain-access/kyca699a9058/mac).
+
+```dotenv
+COUPLES_MCP_DATABASE_URL="postgresql://couples_mcp_probe@TLS_HOST:PORT/DATABASE"
+COUPLES_MCP_CA_FILE="/absolute/path/timeweb-ca.crt"
+COUPLES_MCP_KEYCHAIN_SERVICE="couples-dashboard-timeweb-mcp"
+```
+
+Сохраните настройки в игнорируемый Git файл `.env.mcp-timeweb`. Запуск из корня проекта читает пароль из указанной записи и передаёт его DBHub в окружении процесса. Если macOS запрашивает доступ к записи, подтвердите его в системном диалоге.
+
+```bash
+sh scripts/run-timeweb-mcp.sh
+```
+
+Запуск также поддерживает URL с паролем. Для этого оставьте `COUPLES_MCP_KEYCHAIN_SERVICE` пустым или уберите его из файла. Специальные символы пароля внутри URL должны быть закодированы.
+
+Для подтверждения подключения вызовите `inspect_timeweb_postgres`. Ожидаемый результат для Timeweb содержит `role: couples_mcp_probe` и `tls: true`. Значение `note_rls_enabled` показывает, включён ли RLS для таблицы `note`. Оно будет `null`, если таблицы ещё нет.
+
+Конфигурация проверена с DBHub 1.6.0 на одноразовой локальной PostgreSQL 17.12. MCP опубликовал один инструмент, а вызов по TLS с проверкой сертификата и имени хоста вернул `tls: true`.
 
 ## Миграции и политики RLS
 
