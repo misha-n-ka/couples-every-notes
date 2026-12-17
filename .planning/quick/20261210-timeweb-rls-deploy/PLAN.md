@@ -14,3 +14,7 @@
 4. Вызвать `inspect_timeweb_postgres` через MCP. Ожидаются `tls: true`, `note_rls_enabled: true`, политики `note_access` и `note_insert_as_author`, `note_rls_role_exists: true` и `note_select_granted: false`. Записать фактический результат в отчёт. [Инструмент MCP](../../../.codex/timeweb-mcp.toml) · [Отчёт](../../../docs/database-acceptance.md).
 
 Если новый выпуск остановился на миграции, сверить логи нового контейнера, права роли и состояние журнала. При уже применённой `0002` выпуск со старым журналом не пройдёт проверку `MIGRATION_HISTORY_MISMATCH`. Образ для восстановления должен содержать применённую историю миграций. [Запуск и восстановление](../../../docs/deployment.md#запуск-и-миграции).
+
+## Результат
+
+После завершения деплоя MCP подтвердил `note_rls_enabled: true`, наличие `note_access` и `note_insert_as_author`, роль `couples_notes_rls` и отсутствие права чтения заметок у роли MCP. Фактический ответ сохранён в [отчёте облачной проверки](../../../docs/database-acceptance.md#после-выпуска-0002).

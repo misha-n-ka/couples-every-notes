@@ -55,7 +55,7 @@ FROM pg_class c WHERE c.oid = 'public.note'::regclass;
 
 ### Результат облачной проверки
 
-Проверка CA и имени хоста Timeweb прошла, сервер согласовал TLS 1.3. Агент получил пароль из Связки ключей macOS и вызвал `inspect_timeweb_postgres` через DBHub MCP. Фактический ответ повторной проверки от 10 декабря 2026 года:
+Проверка CA и имени хоста Timeweb прошла, сервер согласовал TLS 1.3. Агент получил пароль из Связки ключей macOS и вызвал `inspect_timeweb_postgres` через DBHub MCP. Фактический ответ до выпуска `0002` 10 декабря 2026 года:
 
 ```json
 {
@@ -71,6 +71,25 @@ FROM pg_class c WHERE c.oid = 'public.note'::regclass;
 ```
 
 На момент проверки в Timeweb таблица `note` существовала с выключенным RLS. В каталоге отсутствовали её политики и роль `couples_notes_rls`. Ветка `main` на GitHub указывала на `d1fbfca` и содержала миграции только до `0001`. По настройкам проекта Timeweb развёртывается из `main`, а `pnpm start` применяет миграции из образа. Миграция `0002` находится в коммите `93e014f`, которого ещё нет в `main`. [Настройки ветки и запуска](deployment.md) · [Миграция RLS](../drizzle/0002_note_row_security.sql).
+
+#### После выпуска `0002`
+
+Повторный вызов `inspect_timeweb_postgres` после деплоя вернул:
+
+```json
+{
+  "database": "default_db",
+  "role": "couples_mcp_probe",
+  "version": "17.12 (Ubuntu 17.12-1.pgdg24.04+1)",
+  "tls": true,
+  "note_rls_enabled": true,
+  "note_policies": ["note_access", "note_insert_as_author"],
+  "note_rls_role_exists": true,
+  "note_select_granted": false
+}
+```
+
+RLS на `public.note` включён. Действуют обе политики, роль приложения создана, у роли MCP нет права читать столбцы заметок. Во время этой проверки ветка `main` на GitHub указывала на `86eb512`. [Коммит в main](https://github.com/misha-n-ka/couples-every-notes/commit/86eb51220535cec6175807a329bc36a2dde08dbe).
 
 Негативный SQL-тест с включённым RLS выполнен в одноразовой локальной базе, описанной ниже.
 
