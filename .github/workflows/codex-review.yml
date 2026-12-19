@@ -1,0 +1,66 @@
+name: Codex review status
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review, closed, edited]
+  issue_comment:
+    types: [created, edited, deleted]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  heads:
+    name: Identify affected commits
+    if: >-
+      github.event_name == 'pull_request_target' ||
+      (github.event.issue.pull_request && github.event.comment.user.id == 199175422)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      shas: ${{ steps.resolve.outputs.shas }}
+    steps:
+      - id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
+          PREVIOUS: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          shas=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" |
+            jq -c --arg old "$PREVIOUS" '
+              if .base.ref == "main" then
+                [.head.sha, $old] | map(select(test("^[0-9a-f]{40}$"))) | unique
+              else [] end')
+          echo "shas=$shas" >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: heads
+    if: needs.heads.outputs.shas != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: write
+    strategy:
+      fail-fast: false
+      matrix:
+        sha: ${{ fromJSON(needs.heads.outputs.shas) }}
+    concurrency:
+      group: codex-review-sha-${{ matrix.sha }}
+      cancel-in-progress: false
+    steps:
+      # The write token must never run code from the PR.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: refs/heads/${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Evaluate reviews for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ matrix.sha }}
+        run: python3 -I .github/scripts/codex_review.py

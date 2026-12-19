@@ -18,42 +18,6 @@ env:
   NEXT_TELEMETRY_DISABLED: "1"
 
 jobs:
-  ai-review:
-    name: ai-review
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 3
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Validate independent AI review
-        env:
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          script=.github/scripts/check_ai_review.py
-          validator="$RUNNER_TEMP/check_ai_review.py"
-          # One-time bootstrap for main before the validator was introduced.
-          if [[ "$GITHUB_BASE_REF" == main && "$BASE_SHA" == 86eb51220535cec6175807a329bc36a2dde08dbe ]]; then
-            git cat-file blob "HEAD:$script" > "$validator"
-            digest=$(sha256sum "$validator")
-            if [[ "${digest%% *}" != f6db83ef69069c253cb100a93d8f271c0ca1f1ca6898021ef45d167a61c7d123 ]]; then
-              echo "::error::Контрольная сумма первой версии валидатора не совпадает."
-              exit 1
-            fi
-          else
-            git cat-file blob "$BASE_SHA:$script" > "$validator" || {
-              echo "::error::Не удалось получить доверенный валидатор из базового коммита PR."
-              exit 1
-            }
-          fi
-          python3 -I "$validator" "$PR_NUMBER"
-
   checks:
     name: checks
     runs-on: ubuntu-24.04
@@ -62,6 +26,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: Test Codex review status logic
+        run: python3 -B -m unittest discover -s .github/scripts -p test_codex_review.py
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "24"
@@ -168,7 +134,7 @@ jobs:
 
   ci-gate:
     name: ci-gate
-    needs: [checks, e2e, build, ai-review]
+    needs: [checks, e2e, build]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 2
@@ -178,11 +144,7 @@ jobs:
           CHECKS_RESULT: ${{ needs.checks.result }}
           E2E_RESULT: ${{ needs.e2e.result }}
           BUILD_RESULT: ${{ needs.build.result }}
-          REVIEW_RESULT: ${{ needs.ai-review.result }}
         run: |
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            test "$REVIEW_RESULT" = success
-          fi
           test "$CHECKS_RESULT" = success
           test "$E2E_RESULT" = success
           test "$BUILD_RESULT" = success
