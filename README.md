@@ -66,7 +66,7 @@
 1. Оркестратор объединяет проверенные изменения в одной ветке. В [PR №12](https://github.com/misha-n-ka/couples-every-notes/pull/12) команда перенесла ревью в GitHub.
 2. В готовом к ревью PR параллельно работают [технический CI](.github/workflows/ci.yml) и Codex. Для `ci-gate` должны пройти проверки кода, сборка и оба набора браузерных тестов. Codex выполняет Code Review и отдельный Security Review.
 3. [Проверка codex-review](.github/workflows/codex-review.yml) пересчитывает статус при завершении CI, при [открытии, обновлении или закрытии PR](.github/workflows/pr-lifecycle.yml) и при обновлении комментария Codex. Для успеха требуется завершённое Code Review последнего коммита без нерешённых замечаний. Security Review не входит в этот статус.
-4. Правила защиты `main` требуют актуальной ветки, успешных `ci-gate` и `codex-review`, а также закрытых обсуждений. После слияния GitHub Actions повторяет проверки на коммите в `main` и определяет, нужен ли [новый выпуск](#доставка-образа-в-timeweb).
+4. Правила защиты `main` требуют актуальной ветки, успешных `ci-gate` и `codex-review`, а также закрытых обсуждений. После слияния GitHub Actions повторяет проверки на коммите в `main` и публикует проверенный образ для [ручного выпуска](#доставка-образа-в-timeweb).
 
 В [PR №14](https://github.com/misha-n-ka/couples-every-notes/pull/14) Codex обнаружил, что при закрытии одного из двух PR с общим коммитом второй мог остаться заблокированным. После исправления [повторное ревью прошло](https://github.com/misha-n-ka/couples-every-notes/pull/14#issuecomment-7864112851). В [тестовом PR №13](https://github.com/misha-n-ka/couples-every-notes/pull/13) видны [ожидание ревью](https://github.com/misha-n-ka/couples-every-notes/actions/runs/50468003729), [публикация успешного статуса](https://github.com/misha-n-ka/couples-every-notes/actions/runs/50468080900) и [повторная проверка после CI](https://github.com/misha-n-ka/couples-every-notes/actions/runs/50468342787).
 
@@ -79,8 +79,8 @@
 В [PR №15](https://github.com/misha-n-ka/couples-every-notes/pull/15) сборку Next.js для выпуска перенесли с Timeweb в GitHub Actions. Сервер остался прежним — 1 CPU, 1 ГБ оперативной памяти и 15 ГБ диска.
 
 1. GitHub Actions собирает образ из [Dockerfile](Dockerfile). Браузерные тесты `guest` и `flows` проверяют один и тот же образ.
-2. После успешного `ci-gate` на `main` [скрипт выпуска](.github/scripts/release-image.sh) сравнивает исходники с последним выпуском. Если изменились только README или файлы в `docs/`, CI проходит полностью, но скрипт пропускает публикацию в GHCR и обновление `deploy`.
-3. При изменении приложения скрипт сверяет ID протестированного образа, публикует его в GHCR и обновляет единственный файл в ветке `deploy` — Dockerfile со ссылкой на образ по digest и портом 3000.
+2. После успешного `ci-gate` на push в `main` CI [публикует образ](.github/scripts/publish-image.sh) в GitHub Container Registry (GHCR). Версия на Timeweb остаётся прежней.
+3. Владелец вручную запускает [Release](.github/workflows/release.yml) из `main`. Операция `deploy` с версией `2.0.0` создаёт Git-тег `v2.0.0` и обновляет единственный Dockerfile в `deploy`. Операция `rollback` возвращает предыдущий образ по digest без пересборки. [Условия выпуска и отката](docs/deployment.md#ручной-выпуск-и-откат).
 4. Timeweb следит за веткой `deploy`. При её обновлении платформа загружает готовый образ, запускает контейнер и проверяет `/api/health`. Установка зависимостей и компиляция Next.js на сервере не повторяются.
 
 [Первый выпуск через GHCR](https://github.com/misha-n-ka/couples-every-notes/actions/runs/50506538298) связал коммит `5764a10` из `main` с [Dockerfile в deploy](https://github.com/misha-n-ka/couples-every-notes/blob/c2e191ea32d8358b5b701600f3144c6b0f1e9417/Dockerfile).

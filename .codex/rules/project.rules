@@ -1,0 +1,94 @@
+# Проверяются префиксы команд. При совпадении нескольких правил действует самое строгое.
+blocked_flags = ["--force", "-f", "--force-with-lease", "--mirror", "--delete", "-d", "--prune", "--tags", "--follow-tags", "--all", "--branches"]
+blocked_targets = ["main", "deploy", "HEAD:main", "HEAD:deploy", "refs/heads/main", "refs/heads/deploy", "HEAD:refs/heads/main", "HEAD:refs/heads/deploy"] + blocked_flags
+
+prefix_rule(
+    pattern = ["git", ["add", "commit", "push", "merge", "rebase", "reset", "restore", "cherry-pick", "revert", "tag", "stash", "pull", "-C", "-c"]],
+    decision = "prompt",
+    justification = "Проверьте отдельное поручение на изменение Git и целевую ветку.",
+    match = ["git merge feature"],
+)
+prefix_rule(
+    pattern = ["git", "push", blocked_flags],
+    decision = "forbidden",
+    justification = "Запрещены принудительная и массовая публикация, удаление удалённых ссылок.",
+    match = ["git push --force-with-lease origin feature"],
+)
+prefix_rule(
+    pattern = ["git", "push", "origin", blocked_targets],
+    decision = "forbidden",
+    justification = "Изменения main проходят через PR, deploy обновляет CI. Не перезаписывайте ссылки.",
+    match = ["git push origin HEAD:deploy"],
+)
+prefix_rule(
+    pattern = ["git", "push", ["-u", "--set-upstream"], "origin", blocked_targets],
+    decision = "forbidden",
+    justification = "Не публикуйте защищённые ветки напрямую.",
+    match = ["git push -u origin main"],
+)
+prefix_rule(
+    pattern = ["git", "reset", "--hard"],
+    decision = "forbidden",
+    justification = "Сохраните рабочие изменения.",
+    match = ["git reset --hard"],
+)
+prefix_rule(
+    pattern = ["git", ["clean", "update-ref", "filter-branch", "filter-repo", "send-pack"]],
+    decision = "forbidden",
+    justification = "Не удаляйте рабочие файлы и не переписывайте ссылки напрямую.",
+    match = ["git clean -fd"],
+)
+prefix_rule(
+    pattern = ["gh", "pr", "merge"],
+    decision = "prompt",
+    justification = "Слияние и auto-merge требуют отдельного поручения.",
+    match = ["gh pr merge 42 --auto"],
+)
+prefix_rule(
+    pattern = ["gh", "workflow", "run"],
+    decision = "prompt",
+    justification = "Запуск workflow требует отдельного поручения.",
+    match = ["gh workflow run release.yml"],
+)
+prefix_rule(
+    pattern = ["gh", "run", "rerun"],
+    decision = "prompt",
+    justification = "Повторная доставка требует отдельного поручения.",
+    match = ["gh run rerun 123"],
+)
+prefix_rule(
+    pattern = ["gh", ["api", "repo"]],
+    decision = "prompt",
+    justification = "Проверьте метод и цель запроса. Изменять защиту запрещено.",
+    match = ["gh api repos/owner/repo"],
+)
+prefix_rule(
+    pattern = ["gh", "release", ["create", "delete"]],
+    decision = "forbidden",
+    justification = "Выпуском управляет workflow.",
+    match = ["gh release create v2.0.0"],
+)
+prefix_rule(
+    pattern = [["env", "printenv", "set", "export", "declare", "typeset", "keyctl", "security", "op", "pass", "direnv"]],
+    decision = "forbidden",
+    justification = "Не извлекайте окружение и содержимое хранилищ секретов.",
+    match = ["printenv"],
+)
+prefix_rule(
+    pattern = ["gh", "auth", "token"],
+    decision = "forbidden",
+    justification = "Не извлекайте токен GitHub.",
+    match = ["gh auth token"],
+)
+prefix_rule(
+    pattern = ["git", ["credential", "credential-osxkeychain", "credential-store", "credential-cache"]],
+    decision = "forbidden",
+    justification = "Не извлекайте учётные данные Git.",
+    match = ["git credential fill"],
+)
+prefix_rule(
+    pattern = [["cat", "head", "tail", "less", "more", "bat", "open"], [".env", ".env.local", ".env.production", ".env.production.local", ".env.development", ".env.development.local", ".env.test", ".env.test.local", ".npmrc", ".netrc", "id_rsa", "id_ed25519"]],
+    decision = "forbidden",
+    justification = "Используйте безопасные шаблоны конфигурации.",
+    match = ["cat .env.local"],
+)
