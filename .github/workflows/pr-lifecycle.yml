@@ -1,0 +1,15 @@
+name: PR lifecycle
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review, edited, closed]
+
+permissions: {}
+
+# A base change can affect main even when the new base is another branch.
+jobs:
+  notify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    steps:
+      - run: echo "Refresh shared Codex statuses from the trusted workflow."

@@ -1,9 +1,9 @@
 name: Codex review status
 
 on:
-  pull_request_target:
-    branches: [main]
-    types: [opened, reopened, synchronize, ready_for_review, closed, edited]
+  workflow_run:
+    workflows: [CI, PR lifecycle]
+    types: [completed]
   issue_comment:
     types: [created, edited, deleted]
 
@@ -15,7 +15,10 @@ jobs:
   heads:
     name: Identify affected commits
     if: >-
-      github.event_name == 'pull_request_target' ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.event == 'pull_request' &&
+       (github.event.workflow_run.path == '.github/workflows/ci.yml' ||
+        github.event.workflow_run.path == '.github/workflows/pr-lifecycle.yml')) ||
       (github.event.issue.pull_request && github.event.comment.user.id == 199175422)
     runs-on: ubuntu-24.04
     timeout-minutes: 3
@@ -25,15 +28,23 @@ jobs:
       - id: resolve
         env:
           GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
-          PREVIOUS: ${{ github.event.before }}
+          PR_NUMBER: ${{ github.event.issue.number }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_PATH: ${{ github.event.workflow_run.path }}
         run: |
           set -euo pipefail
-          shas=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" |
-            jq -c --arg old "$PREVIOUS" '
-              if .base.ref == "main" then
-                [.head.sha, $old] | map(select(test("^[0-9a-f]{40}$"))) | unique
-              else [] end')
+          if [[ "$GITHUB_EVENT_NAME" == "issue_comment" ]]; then
+            shas=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" |
+              jq -c '[select(.base.ref == "main" and .state == "open") | .head.sha]')
+          elif [[ "$RUN_PATH" == ".github/workflows/pr-lifecycle.yml" ]]; then
+            # workflow_run lacks the previous SHA. Reconcile remaining heads
+            # when a PR moves, changes base or closes.
+            shas=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/pulls?base=main&state=open&per_page=100" |
+              jq -c '[.[][] | .head.sha] | unique')
+          else
+            shas=$(jq -cn --arg sha "$RUN_SHA" '[$sha]')
+          fi
+          jq -e 'all(.[]; test("^[0-9a-f]{40}$"))' <<< "$shas" >/dev/null
           echo "shas=$shas" >> "$GITHUB_OUTPUT"
 
   publish:
