@@ -2,7 +2,7 @@ name: Codex review status
 
 on:
   workflow_run:
-    workflows: [CI, PR closed]
+    workflows: [CI, PR lifecycle]
     types: [completed]
   issue_comment:
     types: [created, edited, deleted]
@@ -12,48 +12,56 @@ permissions:
   pull-requests: read
 
 jobs:
-  head:
-    name: Identify reviewed commit
+  heads:
+    name: Identify affected commits
     if: >-
       (github.event_name == 'workflow_run' &&
        github.event.workflow_run.event == 'pull_request' &&
        (github.event.workflow_run.path == '.github/workflows/ci.yml' ||
-        github.event.workflow_run.path == '.github/workflows/pr-closed.yml')) ||
+        github.event.workflow_run.path == '.github/workflows/pr-lifecycle.yml')) ||
       (github.event.issue.pull_request && github.event.comment.user.id == 199175422)
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     outputs:
-      sha: ${{ steps.resolve.outputs.sha }}
+      shas: ${{ steps.resolve.outputs.shas }}
     steps:
       - id: resolve
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.issue.number }}
           RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_PATH: ${{ github.event.workflow_run.path }}
         run: |
           set -euo pipefail
           if [[ "$GITHUB_EVENT_NAME" == "issue_comment" ]]; then
-            sha=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" \
-              --jq 'select(.base.ref == "main") | .head.sha')
-            [[ -n "$sha" ]] || exit 0
+            shas=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" |
+              jq -c '[select(.base.ref == "main" and .state == "open") | .head.sha]')
+          elif [[ "$RUN_PATH" == ".github/workflows/pr-lifecycle.yml" ]]; then
+            # workflow_run lacks the previous SHA. Reconcile remaining heads
+            # when a PR moves, changes base or closes.
+            shas=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/pulls?base=main&state=open&per_page=100" |
+              jq -c '[.[][] | .head.sha] | unique')
           else
-            # GITHUB_SHA on workflow_run belongs to the default branch.
-            sha="$RUN_SHA"
+            shas=$(jq -cn --arg sha "$RUN_SHA" '[$sha]')
           fi
-          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          jq -e 'all(.[]; test("^[0-9a-f]{40}$"))' <<< "$shas" >/dev/null
+          echo "shas=$shas" >> "$GITHUB_OUTPUT"
 
   publish:
-    needs: head
-    if: needs.head.outputs.sha != ''
+    needs: heads
+    if: needs.heads.outputs.shas != '[]'
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     permissions:
       contents: read
       pull-requests: read
       statuses: write
+    strategy:
+      fail-fast: false
+      matrix:
+        sha: ${{ fromJSON(needs.heads.outputs.shas) }}
     concurrency:
-      group: codex-review-sha-${{ needs.head.outputs.sha }}
+      group: codex-review-sha-${{ matrix.sha }}
       cancel-in-progress: false
     steps:
       # The write token must never run code from the PR.
@@ -65,5 +73,5 @@ jobs:
       - name: Evaluate reviews for this commit
         env:
           GH_TOKEN: ${{ github.token }}
-          HEAD_SHA: ${{ needs.head.outputs.sha }}
+          HEAD_SHA: ${{ matrix.sha }}
         run: python3 -I .github/scripts/codex_review.py
