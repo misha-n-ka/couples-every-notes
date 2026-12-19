@@ -2,7 +2,7 @@ name: Codex review status
 
 on:
   workflow_run:
-    workflows: [CI]
+    workflows: [CI, PR closed]
     types: [completed]
   issue_comment:
     types: [created, edited, deleted]
@@ -17,7 +17,8 @@ jobs:
     if: >-
       (github.event_name == 'workflow_run' &&
        github.event.workflow_run.event == 'pull_request' &&
-       github.event.workflow_run.path == '.github/workflows/ci.yml') ||
+       (github.event.workflow_run.path == '.github/workflows/ci.yml' ||
+        github.event.workflow_run.path == '.github/workflows/pr-closed.yml')) ||
       (github.event.issue.pull_request && github.event.comment.user.id == 199175422)
     runs-on: ubuntu-24.04
     timeout-minutes: 3
