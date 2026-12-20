@@ -3,7 +3,7 @@
 import { ru } from "date-fns/locale"
 import { CalendarDays } from "lucide-react"
 import { useSearchParams } from "next/navigation"
-import { useState, type ReactNode } from "react"
+import { useEffect, useMemo, useState, type ReactNode } from "react"
 
 import { Button } from "@/components/ui/button"
 import { Calendar } from "@/components/ui/calendar"
@@ -17,7 +17,11 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover"
 import { formatTimeInput } from "@/lib/notes"
-import type { NoteSchedule, PrivateNote } from "@/lib/private-note"
+import {
+  timedRange,
+  type NoteSchedule,
+  type PrivateNote,
+} from "@/lib/private-note"
 
 export type ScheduleDraft = {
   kind: "none" | "all-day" | "timed"
@@ -47,22 +51,22 @@ export function formatNoteSchedule(schedule: NoteSchedule) {
 }
 
 export function NoteCardSchedule({ schedule }: { schedule: NoteSchedule }) {
-  const className = "text-sm/5 font-semibold wrap-anywhere text-primary"
+  const className = "block text-sm/5 font-semibold wrap-anywhere text-primary"
   if (schedule.kind === "all-day") {
     return (
-      <p className={className}>
+      <span className={className}>
         <time dateTime={schedule.date}>
           {dateLabel.format(new Date(schedule.date))}
         </time>
         {", весь день"}
-      </p>
+      </span>
     )
   }
 
   const [startDate, startTime] = schedule.start.split("T")
   const [endDate, endTime] = schedule.end.split("T")
   return (
-    <p className={className}>
+    <span className={className}>
       <time dateTime={schedule.start}>
         {dateLabel.format(new Date(startDate))}, {startTime}
       </time>
@@ -77,7 +81,7 @@ export function NoteCardSchedule({ schedule }: { schedule: NoteSchedule }) {
       <span className="block text-xs font-normal text-muted-foreground">
         {schedule.timeZone}
       </span>
-    </p>
+    </span>
   )
 }
 
@@ -273,6 +277,87 @@ function occursOn(schedule: NoteSchedule | null, date: string) {
   )
 }
 
+export function UpcomingEvents({
+  notes,
+  onOpen,
+  onCalendar,
+}: {
+  notes: PrivateNote[]
+  onOpen: (id: string, trigger: HTMLElement) => void
+  onCalendar: () => void
+}) {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000)
+    return () => window.clearInterval(timer)
+  }, [])
+
+  const events = useMemo(
+    () =>
+      notes
+        .flatMap<{
+          id: string
+          title: string
+          schedule: NoteSchedule
+          start: number
+          end: number
+        }>(({ id, title, schedule, isSecret }) => {
+          if (!schedule || isSecret) return []
+          if (schedule.kind === "all-day") {
+            const day = new Date(`${schedule.date}T00:00:00`)
+            const start = day.getTime()
+            const end = day.setDate(day.getDate() + 1)
+            return [{ id, title, schedule, start, end }]
+          }
+          const range = timedRange(schedule)
+          return range ? [{ id, title, schedule, ...range }] : []
+        })
+        .sort((a, b) => a.start - b.start),
+    [notes]
+  )
+  const upcoming = events.filter(({ end }) => end > now).slice(0, 3)
+
+  return (
+    <aside
+      aria-labelledby="upcoming"
+      className="min-w-0 rounded-(--radius-card) border bg-card p-5 shadow-card"
+    >
+      <h2
+        id="upcoming"
+        className="flex items-center gap-2 text-xl font-semibold"
+      >
+        <CalendarDays aria-hidden="true" className="size-5 text-primary" />
+        Ближайшие события
+      </h2>
+      {upcoming.length ? (
+        <ul className="my-3 divide-y">
+          {upcoming.map(({ id, title, schedule }) => (
+            <li key={id}>
+              <button
+                type="button"
+                className="grid w-full gap-1 rounded-lg px-2 py-4 text-left hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring"
+                onClick={(event) => onOpen(id, event.currentTarget)}
+              >
+                <span className="line-clamp-2 font-semibold wrap-anywhere">
+                  {title}
+                </span>
+                <NoteCardSchedule schedule={schedule} />
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="notes-empty py-6 text-center text-muted-foreground">
+          Ближайших событий нет
+        </p>
+      )}
+      <Button variant="secondary" className="w-full" onClick={onCalendar}>
+        Открыть календарь
+      </Button>
+    </aside>
+  )
+}
+
 export function NoteCalendar({
   notes,
   renderNotes,
@@ -288,10 +373,10 @@ export function NoteCalendar({
   const matches = (date: string) =>
     notes.filter((note) => occursOn(note.schedule, date))
   return (
-    <div className="grid min-w-0 items-start gap-6 md:grid-cols-[auto_minmax(0,1fr)]">
-      <div className="-mx-4 min-w-0 sm:mx-0">
+    <div className="grid min-w-0 items-start gap-6 lg:grid-cols-[auto_minmax(0,1fr)] lg:gap-10">
+      <div className="-mx-4 min-w-0 sm:mx-0 lg:sticky lg:top-6">
         <Calendar
-          className="mx-auto max-w-full rounded-(--radius-card) border border-border-default p-(--space-1) [--cell-size:2.75rem] sm:mx-0 sm:p-(--space-3)"
+          className="mx-auto max-w-full rounded-(--radius-card) border border-border-default p-(--space-1) shadow-card [--cell-radius:50%] [--cell-size:2.75rem] sm:p-(--space-3) lg:mx-0"
           locale={ru}
           weekStartsOn={1}
           mode="single"
@@ -312,8 +397,8 @@ export function NoteCalendar({
           }}
         />
       </div>
-      <section className="grid min-w-0 gap-3">
-        <h2 className="text-xl font-semibold">
+      <section className="grid min-w-0 gap-5">
+        <h2 className="border-b pb-4 text-xl font-semibold tracking-tight">
           {dateLabel.format(new Date(selectedDate))}
         </h2>
         {renderNotes(matches(selectedDate))}

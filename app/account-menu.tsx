@@ -20,16 +20,16 @@ export function AccountMenu() {
       >
         <UserRound aria-hidden="true" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
+      <DropdownMenuContent align="end" className="rounded-lg">
         <DropdownMenuItem
-          className="min-h-11"
+          className="min-h-11 rounded-md"
           render={<Link href="/profile" prefetch={false} />}
         >
           <UserRound aria-hidden="true" />
           Профиль
         </DropdownMenuItem>
         <DropdownMenuItem
-          className="min-h-11"
+          className="min-h-11 rounded-md"
           render={<Link href="/settings" prefetch={false} />}
         >
           <Settings aria-hidden="true" />

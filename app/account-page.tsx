@@ -21,7 +21,7 @@ export async function AccountPage({
   if (viewer && !viewer.identity) redirect("/?account=expired")
 
   return (
-    <main className="phase-two-controls mx-auto grid w-full max-w-lg gap-4 px-4 py-8">
+    <main className="phase-two-controls mx-auto grid w-full max-w-xl gap-6 px-4 py-6 sm:py-14">
       <Button
         variant="ghost"
         className="min-h-11 justify-self-start"
@@ -31,9 +31,9 @@ export async function AccountPage({
         <ArrowLeft aria-hidden="true" />
         На главную
       </Button>
-      <Card className="min-w-0 text-base [--card-spacing:1.5rem]">
-        <CardHeader>
-          <h1 className="text-[1.75rem]/9 font-semibold">{title}</h1>
+      <Card className="min-w-0 text-base [--card-spacing:1.25rem] sm:[--card-spacing:2rem]">
+        <CardHeader className="border-b pb-5">
+          <h1 className="font-serif text-4xl tracking-tight sm:text-5xl">{title}</h1>
         </CardHeader>
         <CardContent>
           {viewer?.identity ? (
