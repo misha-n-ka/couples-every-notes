@@ -25,6 +25,7 @@ import {
 import { cn } from "cn"
 import { useSearchParams } from "next/navigation"
 
+import { Brand } from "./brand"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -68,6 +69,7 @@ import {
   emptySchedule,
   formatNoteSchedule,
   NoteCalendar,
+  UpcomingEvents,
   NoteCardSchedule,
   NoteScheduleFields,
   type ScheduleDraft,
@@ -97,7 +99,11 @@ function NoteBadge({
   visibility,
   isSecret,
 }: Pick<PrivateNote, "visibility" | "isSecret">) {
-  const Icon = isSecret ? LockKeyhole : visibility === "shared" ? Users : NotebookPen
+  const Icon = isSecret
+    ? LockKeyhole
+    : visibility === "shared"
+      ? Users
+      : NotebookPen
   const label = isSecret
     ? "Секретная"
     : visibility === "shared"
@@ -132,13 +138,13 @@ function NoteCard({
   return (
     <Card
       interactive
-      className="relative min-w-0 border-0 bg-lavender shadow-none"
+      className="relative min-h-52 min-w-0 border border-border-default bg-surface-card"
     >
       <CardHeader className="flex flex-1 flex-col gap-3">
-        <div className="grid size-10 place-items-center rounded-2xl bg-card/70 text-primary">
+        <div className="grid size-10 place-items-center rounded-full bg-secondary text-primary">
           <NotebookPen className="size-5" />
         </div>
-        <CardTitle className="line-clamp-2 text-xl/6 font-semibold wrap-anywhere">
+        <CardTitle className="line-clamp-2 text-xl/6 font-semibold tracking-tight wrap-anywhere">
           {note.title}
         </CardTitle>
         <CardDescription className="line-clamp-3 text-base wrap-anywhere">
@@ -164,7 +170,7 @@ function NoteCard({
           type="button"
           variant="outline"
           size="icon"
-          className="absolute top-(--space-3) right-(--space-3) size-11 bg-surface-card"
+          className="absolute top-(--space-3) right-(--space-3) size-11 rounded-full border-transparent bg-surface-card text-muted-foreground"
           aria-label={`Редактировать заметку «${note.title}»`}
           title="Редактировать заметку"
           onClick={(event) => onEdit(event.currentTarget)}
@@ -771,11 +777,9 @@ function AddNoteDialog({
             className="absolute inset-x-4 top-[max(1rem,env(safe-area-inset-top))] z-10 ml-auto flex max-w-sm items-start gap-2 rounded-2xl border bg-popover p-3 text-popover-foreground shadow-lg sm:top-6 sm:right-6"
           >
             <p role="alert" className="flex-1 text-sm/5 wrap-anywhere">
-              <strong className="text-destructive">
-                {failureTitle}
-              </strong>
-              {failure.connectionLost && " Проверьте подключение."} {failureMessage}{" "}
-              Код: {failure.code}
+              <strong className="text-destructive">{failureTitle}</strong>
+              {failure.connectionLost && " Проверьте подключение."}{" "}
+              {failureMessage} Код: {failure.code}
             </p>
             <Button
               type="button"
@@ -858,8 +862,10 @@ function AddNoteButton({
   label?: string
 }) {
   return (
-    <Button onClick={(event) => onAdd(event.currentTarget)}>
-      <CirclePlus aria-hidden="true" /> {label}
+    <Button aria-label={label} onClick={(event) => onAdd(event.currentTarget)}>
+      <CirclePlus aria-hidden="true" />
+      <span className="hidden sm:inline">{label}</span>
+      <span className="sm:hidden">Добавить</span>
     </Button>
   )
 }
@@ -1033,13 +1039,18 @@ function NotesView({
   function cards(notes: PrivateNote[], empty: string) {
     if (!notes.length) {
       return (
-        <p className="rounded-2xl border bg-card p-4 text-muted-foreground">
+        <p className="notes-empty rounded-(--radius-card) border border-dashed bg-card px-5 py-10 text-center text-muted-foreground">
           {empty}
         </p>
       )
     }
     return (
-      <div className="grid min-w-0 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+      <div
+        className={cn(
+          "grid min-w-0 gap-4 sm:grid-cols-2",
+          section !== "home" && section !== "events" && "xl:grid-cols-3"
+        )}
+      >
         {notes.map((note) => (
           <NoteCard
             key={note.id}
@@ -1060,19 +1071,30 @@ function NotesView({
   const canAddInHeader =
     section === "home" ||
     section === "events" ||
-    (section === "mine" && !!notes?.length) ||
-    (section === "secret" && !!notes?.length) ||
-    (section === "shared" && !!pairStatus?.pair)
+    (section === "shared" ? !!pairStatus?.pair : !!notes)
 
   return (
     <>
-      {(section === "mine" ||
-        section === "secret" ||
-        section === "shared") && (
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1
+          ref={heading}
+          tabIndex={-1}
+          className="font-serif text-3xl tracking-tight sm:text-5xl"
+        >
+          {titles[section]}
+        </h1>
+        {canAddInHeader && (
+          <AddNoteButton
+            onAdd={onAdd}
+            label={section === "events" ? "Добавить событие" : undefined}
+          />
+        )}
+      </div>
+      {(section === "mine" || section === "secret" || section === "shared") && (
         <div
           role="group"
           aria-label="Пространства заметок"
-          className="flex flex-wrap gap-2"
+          className="flex w-fit max-w-full flex-wrap gap-1 rounded-lg border bg-card p-1"
         >
           {(["mine", "secret", "shared"] as const).map((workspace) => (
             <Button
@@ -1086,21 +1108,6 @@ function NotesView({
           ))}
         </div>
       )}
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <h1
-          ref={heading}
-          tabIndex={-1}
-          className="text-[1.75rem]/9 font-semibold"
-        >
-          {titles[section]}
-        </h1>
-        {canAddInHeader && (
-          <AddNoteButton
-            onAdd={onAdd}
-            label={section === "events" ? "Добавить событие" : undefined}
-          />
-        )}
-      </div>
       {section === "shared" && pairStatus && (
         <PairControls
           status={pairStatus}
@@ -1121,81 +1128,97 @@ function NotesView({
           <Unavailable retrying={retrying} onRetry={onRetry} />
         )
       ) : section === "home" ? (
-        <>
-          <section aria-labelledby="home-personal" className="grid gap-3">
-            <h2
-              id="home-personal"
-              className="flex items-center gap-2 text-xl font-semibold"
-            >
-              <NotebookPen className="size-5 text-primary" aria-hidden="true" />
-              Личные заметки
-            </h2>
-            {cards(
-              notes.filter(
-                (note) => note.visibility !== "shared" && !note.isSecret
-              ),
-              "Личных заметок пока нет"
-            )}
-          </section>
-          <section
-            aria-labelledby="home-shared"
-            className="grid gap-3 border-t pt-6"
-          >
-            <h2
-              id="home-shared"
-              className="flex items-center gap-2 text-xl font-semibold"
-            >
-              <Users className="size-5 text-primary" aria-hidden="true" />
-              Общие заметки
-            </h2>
-            {cards(
-              notes.filter((note) => note.visibility === "shared"),
-              "Общих заметок пока нет"
-            )}
-            {!pairStatus?.pair && (
-              <Button
-                variant="link"
-                className="justify-self-start"
-                onClick={() =>
-                  addToast({
-                    id: "shared-space-in-development",
-                    type: "info",
-                    title: "Общее пространство пока в разработке",
-                  })
-                }
+        <div className="grid min-w-0 items-start gap-8 lg:grid-cols-[minmax(0,1fr)_21rem]">
+          <div className="grid min-w-0 gap-8">
+            <section aria-labelledby="home-personal" className="grid gap-3">
+              <h2
+                id="home-personal"
+                className="flex items-center gap-2 text-xl font-semibold"
               >
-                Открыть общее пространство
-              </Button>
-            )}
-          </section>
-        </>
+                <NotebookPen
+                  className="size-5 text-primary"
+                  aria-hidden="true"
+                />
+                Личные заметки
+              </h2>
+              {cards(
+                notes.filter(
+                  (note) => note.visibility !== "shared" && !note.isSecret
+                ),
+                "Личных заметок пока нет"
+              )}
+            </section>
+            <section
+              aria-labelledby="home-shared"
+              className="grid gap-3 border-t pt-6"
+            >
+              <h2
+                id="home-shared"
+                className="flex items-center gap-2 text-xl font-semibold"
+              >
+                <Users className="size-5 text-primary" aria-hidden="true" />
+                Общие заметки
+              </h2>
+              {cards(
+                notes.filter((note) => note.visibility === "shared"),
+                "Общих заметок пока нет"
+              )}
+              {!pairStatus?.pair && (
+                <Button
+                  variant="link"
+                  className="justify-self-start"
+                  onClick={() =>
+                    addToast({
+                      id: "shared-space-in-development",
+                      type: "info",
+                      title: "Общее пространство пока в разработке",
+                    })
+                  }
+                >
+                  Открыть общее пространство
+                </Button>
+              )}
+            </section>
+          </div>
+          <UpcomingEvents
+            notes={notes}
+            onOpen={(id, trigger) => {
+              cardTrigger.current = trigger
+              onSelect(id)
+            }}
+            onCalendar={() => onSectionChange("events")}
+          />
+        </div>
       ) : section === "events" ? (
         <NoteCalendar
           notes={notes}
           renderNotes={(events) => cards(events, "На этот день событий нет")}
         />
       ) : section === "secret" && !notes.length ? (
-        <Empty className="border px-4 sm:px-12">
+        <Empty className="notes-empty border bg-card px-4 sm:px-12">
           <EmptyHeader>
             <EmptyTitle>Секретных заметок пока нет</EmptyTitle>
             <EmptyDescription>
               Секретная заметка видна только вам и скрыта с «Главной»
             </EmptyDescription>
           </EmptyHeader>
-          <AddNoteButton onAdd={onAdd} />
         </Empty>
       ) : section === "mine" && !notes.length ? (
-        <Empty className="border px-4 sm:px-12">
+        <Empty className="notes-empty border bg-card px-4 sm:px-12">
           <EmptyHeader>
             <EmptyTitle>У вас пока нет заметок</EmptyTitle>
             <EmptyDescription>
               Создайте заметку, чтобы сохранить первую идею
             </EmptyDescription>
           </EmptyHeader>
-          <AddNoteButton onAdd={onAdd} />
         </Empty>
       ) : (
-        cards(notes, section === "secret" ? "Секретных заметок пока нет" : "Общих заметок пока нет")
+        cards(
+          notes,
+          section === "secret"
+            ? "Секретных заметок пока нет"
+            : "Общих заметок пока нет"
+        )
       )}
       {selected && result?.state !== "failed" && (
         <NoteDetailsDialog
@@ -1229,7 +1252,10 @@ function RefreshOverlay() {
       onKeyDown={(event) => event.stopPropagation()}
     >
       <div role="progressbar" aria-label="Обновление данных">
-        <Loader2Icon aria-hidden="true" className="size-10 motion-safe:animate-spin" />
+        <Loader2Icon
+          aria-hidden="true"
+          className="size-10 motion-safe:animate-spin"
+        />
       </div>
     </dialog>
   )
@@ -1292,7 +1318,11 @@ function PrivateNotes({
     session,
     version + pairRevision
   )
-  const profile = useNoteRead<{ name: string }>("/api/profile", session, version)
+  const profile = useNoteRead<{ name: string }>(
+    "/api/profile",
+    session,
+    version
+  )
   const details = useNoteRead<{ note: PrivateNote }>(
     selected ? `/api/notes/${encodeURIComponent(selected)}` : null,
     session,
@@ -1300,9 +1330,7 @@ function PrivateNotes({
   )
   const waitingForData = notes.pending || pair.pending || details.pending
   const blocking =
-    !paused &&
-    notes.loaded &&
-    (checking || (refreshing && waitingForData))
+    !paused && notes.loaded && (checking || (refreshing && waitingForData))
   const pairStatus =
     pair.result?.state === "ready" ? pair.result.value : undefined
   const displayName =
@@ -1356,92 +1384,96 @@ function PrivateNotes({
   return (
     <>
       <div hidden={paused}>
-        <div className="phase-two-controls min-h-dvh lg:grid lg:grid-cols-[14rem_minmax(0,1fr)]">
-          <nav
-            aria-label="Основная навигация"
-            className="notes-navigation fixed inset-x-0 bottom-0 z-30 flex justify-around gap-2 border-t bg-card p-2 lg:sticky lg:top-0 lg:h-dvh lg:flex-col lg:justify-start lg:border-t-0 lg:border-r lg:p-4"
-          >
-            {sections.map(({ id, Icon, label }) => {
-              const active =
-                section === id ||
-                (id === "mine" &&
-                  (section === "shared" || section === "secret"))
-              return (
-                <Button
-                  key={id}
-                  variant={active ? "secondary" : "ghost"}
-                  aria-current={active ? "page" : undefined}
-                  className="h-auto min-w-0 flex-1 flex-col gap-1 py-2 lg:flex-none lg:flex-row lg:justify-start lg:gap-2"
-                  onClick={() => changeSection(id)}
-                >
-                  <Icon aria-hidden="true" />
-                  {label}
-                </Button>
-              )
-            })}
-          </nav>
-          <div className="min-w-0">
-            <header className="flex items-center justify-end gap-3 border-b px-4 py-3 sm:px-8">
-              {displayName && (
-                <span
-                  className="min-w-0 truncate text-sm font-medium"
-                  dir="auto"
-                  title={displayName}
-                >
-                  {displayName}
-                </span>
-              )}
-              <AccountMenu />
-            </header>
-            <main className="mx-auto grid max-w-6xl gap-6 px-4 pt-6 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:px-8 lg:pb-8">
-              {saved && (
-                <div className="notes-notification fixed inset-x-4 z-40 mx-auto flex max-w-sm items-center justify-between gap-2 rounded-2xl border bg-card p-2 shadow-card lg:right-4 lg:bottom-4 lg:left-auto">
+        <div className="phase-two-controls notes-shell min-h-dvh">
+          <header className="border-b bg-card">
+            <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-8 lg:grid lg:grid-cols-[1fr_auto_1fr]">
+              <Brand />
+              <nav
+                aria-label="Основная навигация"
+                className="notes-navigation fixed inset-x-0 bottom-0 z-30 flex justify-around gap-2 border-t bg-card/95 p-2 backdrop-blur lg:static lg:rounded-lg lg:border-0 lg:bg-muted lg:p-1"
+              >
+                {sections.map(({ id, Icon, label }) => {
+                  const active =
+                    section === id ||
+                    (id === "mine" &&
+                      (section === "shared" || section === "secret"))
+                  return (
+                    <Button
+                      key={id}
+                      variant={active ? "secondary" : "ghost"}
+                      data-active={active}
+                      aria-current={active ? "page" : undefined}
+                      className="h-auto min-w-0 flex-1 flex-col gap-1 py-2 lg:flex-none lg:flex-row lg:gap-2 lg:px-5 lg:data-[active=true]:bg-card lg:data-[active=true]:text-primary lg:data-[active=true]:shadow-sm"
+                      onClick={() => changeSection(id)}
+                    >
+                      <Icon aria-hidden="true" />
+                      {label}
+                    </Button>
+                  )
+                })}
+              </nav>
+              <div className="flex min-w-0 items-center justify-end gap-3">
+                {displayName && (
                   <span
-                    role="status"
-                    className="min-w-0 text-sm font-bold wrap-anywhere"
+                    className="min-w-0 truncate text-sm font-medium"
+                    dir="auto"
+                    title={displayName}
                   >
-                    {saved.message}
+                    {displayName}
                   </span>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    className="relative size-4 rounded-full border-0 after:absolute after:-inset-2 after:content-['']"
-                    aria-label="Закрыть уведомление"
-                    onClick={() => setSaved(undefined)}
-                  >
-                    <X className="size-3" aria-hidden="true" />
-                  </Button>
-                </div>
-              )}
-              <NotesView
-                key={section}
-                section={section}
-                result={notes.result}
-                detailResult={
-                  !details.pending || details.result?.state === "ready"
-                    ? details.result
-                    : undefined
-                }
-                onRetryDetails={() => setDetailRevision((value) => value + 1)}
-                session={session}
-                onAdd={openDraft}
-                onEdit={openEdit}
-                selected={paused ? null : selected}
-                onSelect={(id) => {
-                  setSelected(id)
-                  if (id) setDetailRevision((value) => value + 1)
-                }}
-                focusNoteId={blocking ? null : focusNoteId}
-                onNoteFocused={clearFocusNote}
-                pairStatus={pairStatus}
-                onPairChange={() => setPairRevision((value) => value + 1)}
-                onSectionChange={changeSection}
-                retrying={retrying}
-                onRetry={onRetry}
-              />
-            </main>
-          </div>
+                )}
+                <AccountMenu />
+              </div>
+            </div>
+          </header>
+          <main className="mx-auto grid max-w-6xl grid-cols-1 gap-6 px-4 pt-6 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:px-8 sm:pt-10 lg:pb-12">
+            {saved && (
+              <div className="notes-notification fixed inset-x-4 z-40 mx-auto flex max-w-sm items-center justify-between gap-2 rounded-2xl border bg-card p-2 shadow-card lg:right-4 lg:bottom-4 lg:left-auto">
+                <span
+                  role="status"
+                  className="min-w-0 text-sm font-bold wrap-anywhere"
+                >
+                  {saved.message}
+                </span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="relative size-4 rounded-full border-0 after:absolute after:-inset-2 after:content-['']"
+                  aria-label="Закрыть уведомление"
+                  onClick={() => setSaved(undefined)}
+                >
+                  <X className="size-3" aria-hidden="true" />
+                </Button>
+              </div>
+            )}
+            <NotesView
+              key={section}
+              section={section}
+              result={notes.result}
+              detailResult={
+                !details.pending || details.result?.state === "ready"
+                  ? details.result
+                  : undefined
+              }
+              onRetryDetails={() => setDetailRevision((value) => value + 1)}
+              session={session}
+              onAdd={openDraft}
+              onEdit={openEdit}
+              selected={paused ? null : selected}
+              onSelect={(id) => {
+                setSelected(id)
+                if (id) setDetailRevision((value) => value + 1)
+              }}
+              focusNoteId={blocking ? null : focusNoteId}
+              onNoteFocused={clearFocusNote}
+              pairStatus={pairStatus}
+              onPairChange={() => setPairRevision((value) => value + 1)}
+              onSectionChange={changeSection}
+              retrying={retrying}
+              onRetry={onRetry}
+            />
+          </main>
         </div>
       </div>
       {draft && (
@@ -1493,11 +1525,7 @@ function PrivateNotes({
 }
 
 type AppStatus =
-  | "checking"
-  | "signed-out"
-  | "signed-in"
-  | "unavailable"
-  | "reload-required"
+  "checking" | "signed-out" | "signed-in" | "unavailable" | "reload-required"
 const expiredMessage = "Войдите снова, чтобы открыть свои заметки"
 
 async function fetchSessionView(signal?: AbortSignal) {
@@ -1718,7 +1746,8 @@ export function NotesApplication({
       {status === "checking" && (!view || pagePaused) && !retrying && (
         <Loading />
       )}
-      {(status === "unavailable" || (status === "checking" && !view && retrying)) && (
+      {(status === "unavailable" ||
+        (status === "checking" && !view && retrying)) && (
         <main className="mx-auto max-w-6xl p-4">
           <Unavailable retrying={retrying} onRetry={retry} />
         </main>

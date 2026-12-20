@@ -5,7 +5,7 @@ import { Moon, Sun } from "lucide-react"
 import { useTheme } from "next-themes"
 
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardHeader } from "@/components/ui/card"
+import { Brand } from "./brand"
 
 export const sessionChannel = "couples-session"
 
@@ -82,7 +82,17 @@ export function YandexSignIn({ sessionView }: { sessionView?: string }) {
 
   return (
     <div className="grid gap-3">
-      <Button onClick={signIn} disabled={busy} className="min-h-11">
+      <Button
+        onClick={signIn}
+        disabled={busy}
+        className="h-auto min-h-12 gap-3 rounded-full px-5 py-3"
+      >
+        <span
+          aria-hidden="true"
+          className="grid size-6 shrink-0 place-items-center rounded-full bg-white font-bold text-black"
+        >
+          Я
+        </span>
         {busy
           ? "Переходим в Яндекс…"
           : sessionView
@@ -100,23 +110,42 @@ export function YandexSignIn({ sessionView }: { sessionView?: string }) {
 
 export function AccountPanel({ initialMessage }: { initialMessage?: string }) {
   return (
-    <main className="phase-two-controls mx-auto grid min-h-dvh w-full max-w-lg content-center gap-4 px-4 py-8">
-      <div className="justify-self-end">
+    <main className="phase-two-controls mx-auto flex min-h-dvh max-w-7xl flex-col px-6 py-5 sm:px-10 lg:px-16 lg:py-8">
+      <header className="flex items-center justify-between">
+        <Brand />
         <ThemeToggle />
-      </div>
-      <Card className="min-w-0 text-base [--card-spacing:1.5rem]">
-        <CardHeader>
-          <h1 className="text-[1.75rem]/9 font-semibold">Вход</h1>
-        </CardHeader>
-        <CardContent className="grid gap-4">
-          <p>
-            Войдите через Яндекс ID, чтобы открыть свои заметки. При первом
-            входе аккаунт создастся автоматически.
+      </header>
+      <div className="my-auto grid items-center gap-4 py-4 sm:gap-6 sm:py-8 lg:grid-cols-[.9fr_1.1fr] lg:gap-12 lg:py-14">
+        <div className="mx-auto w-full max-w-md text-center lg:text-left">
+          <h1 className="font-serif text-[clamp(2.25rem,12vw,3rem)] leading-none tracking-tight sm:text-6xl xl:text-7xl">
+            Ваши планы <br />
+            <em className="text-primary">на двоих</em>
+          </h1>
+          <p className="mt-5 text-base leading-relaxed sm:text-lg text-muted-foreground">
+            Сохраняйте личные идеи, делитесь желаниями и планируйте события
+            вместе.
           </p>
-          {initialMessage && <p role="status">{initialMessage}</p>}
-          <YandexSignIn />
-        </CardContent>
-      </Card>
+          <section className="mx-auto mt-8 grid max-w-sm gap-3 lg:ml-0">
+            <h2 className="text-lg font-semibold">Вход</h2>
+            {initialMessage && (
+              <p
+                role="status"
+                className="rounded-xl bg-secondary p-3 text-secondary-foreground"
+              >
+                {initialMessage}
+              </p>
+            )}
+            <YandexSignIn />
+            <p className="text-sm leading-5 text-muted-foreground">
+              При первом входе аккаунт создастся автоматически.
+            </p>
+          </section>
+        </div>
+        <div
+          aria-hidden="true"
+          className="row-start-1 mx-auto aspect-[6/5] w-full max-w-[min(14rem,30svh)] bg-[url('/together.svg')] bg-contain bg-center bg-no-repeat sm:max-w-[min(18rem,30svh)] lg:col-start-2 lg:max-w-none"
+        />
+      </div>
     </main>
   )
 }

@@ -3,23 +3,23 @@
 
 :root {
   /* Semantic palette. Components should use these roles through the theme. */
-  --surface-app: #fbf8f5;
+  --surface-app: #fffaf2;
   --surface-card: #ffffff;
-  --surface-muted: #f2eef7;
-  --surface-secondary: #ede6f7;
-  --surface-accent: #fae4d7;
-  --text-primary: #302b38;
-  --text-secondary: #665f6f;
+  --surface-muted: #f7f0ea;
+  --surface-secondary: #eee9ff;
+  --surface-accent: #ffe5cb;
+  --text-primary: #38252b;
+  --text-secondary: #725e62;
   --text-on-primary: #ffffff;
-  --text-on-secondary: #604887;
+  --text-on-secondary: #5636a2;
   --text-on-accent: #6d4335;
-  --action-primary: #70579c;
-  --action-primary-hover: #604887;
-  --action-primary-pressed: #513b75;
-  --action-secondary-hover: #e4d9f3;
-  --action-secondary-pressed: #d9c8ee;
-  --border-default: #e6dfe7;
-  --focus-ring: #70579c;
+  --action-primary: #704ac9;
+  --action-primary-hover: #5636a2;
+  --action-primary-pressed: #462987;
+  --action-secondary-hover: #e2d9ff;
+  --action-secondary-pressed: #d5c6fa;
+  --border-default: #eadfda;
+  --focus-ring: #704ac9;
   --feedback-danger: #a33147;
 
   /* Compatibility aliases consumed by shadcn-style primitives. */
@@ -66,30 +66,30 @@
   --shadow-card-hover: var(--elevation-card-hover);
   --shadow-card-pressed: var(--elevation-card-pressed);
   --lavender: #ede6f7;
-  --apricot: #fae4d7;
+  --apricot: #ffe5cb;
   --rose: #fbe9ed;
   --sage: #e3eee8;
   --sky: #e8ebf7;
 }
 
 .dark {
-  --surface-app: #211d27;
-  --surface-card: #2b2533;
-  --surface-muted: #332c3d;
-  --surface-secondary: #3a3150;
+  --surface-app: #20191c;
+  --surface-card: #2c2226;
+  --surface-muted: #382c30;
+  --surface-secondary: #403257;
   --surface-accent: #4a302d;
-  --text-primary: #f7f1f7;
-  --text-secondary: #c5b9c9;
-  --text-on-primary: #211d27;
-  --text-on-secondary: #f3eaff;
+  --text-primary: #fff5ed;
+  --text-secondary: #d3bec3;
+  --text-on-primary: #20191c;
+  --text-on-secondary: #e5d9ff;
   --text-on-accent: #ffdccc;
-  --action-primary: #b69be0;
-  --action-primary-hover: #c4aceb;
-  --action-primary-pressed: #9f82cc;
-  --action-secondary-hover: #4a3f62;
-  --action-secondary-pressed: #55486f;
-  --border-default: #4a4050;
-  --focus-ring: #c4aceb;
+  --action-primary: #c6acff;
+  --action-primary-hover: #dac8ff;
+  --action-primary-pressed: #ae90f1;
+  --action-secondary-hover: #503f6e;
+  --action-secondary-pressed: #604b81;
+  --border-default: #504046;
+  --focus-ring: #dac8ff;
   --feedback-danger: #ef8da0;
   --lavender: #453b5b;
   --apricot: #553b36;
@@ -114,6 +114,8 @@
   --color-action-primary: var(--action-primary);
   --color-action-primary-hover: var(--action-primary-hover);
   --color-action-primary-pressed: var(--action-primary-pressed);
+  --color-action-secondary-hover: var(--action-secondary-hover);
+  --color-action-secondary-pressed: var(--action-secondary-pressed);
   --color-border-default: var(--border-default);
   --color-focus-ring: var(--focus-ring);
   --color-feedback-danger: var(--feedback-danger);
@@ -299,4 +301,54 @@ html:has([data-slot="notes-refresh"][open]) {
 
 .calendar-wide .rdp-day_button[data-selected-single="true"] {
   border-radius: var(--radius-control);
+}
+
+.notes-shell {
+  background:
+    radial-gradient(ellipse 35% 24rem at 0 8rem, var(--secondary), transparent),
+    radial-gradient(ellipse 32% 26rem at 100% 32rem, var(--accent), transparent);
+}
+
+.notes-shell::before,
+.notes-shell::after,
+.notes-empty::before {
+  content: "";
+  pointer-events: none;
+  background: var(--primary);
+  mask: url("/sprig.svg") center / contain no-repeat;
+}
+
+.notes-shell::before,
+.notes-shell::after {
+  position: fixed;
+  width: min((100vw - 70rem) / 2, 12rem);
+  aspect-ratio: 4 / 7;
+  opacity: 0.16;
+}
+
+@media (width < 78rem) {
+  .notes-shell::before,
+  .notes-shell::after {
+    display: none;
+  }
+}
+
+.notes-shell::before {
+  top: 9rem;
+  left: 0;
+}
+
+.notes-shell::after {
+  right: 0;
+  bottom: 12%;
+  transform: scaleX(-1);
+}
+
+.notes-empty::before {
+  display: block;
+  width: 5rem;
+  height: 4rem;
+  margin: 0 auto 0.5rem;
+  opacity: 0.56;
+  transform: rotate(24deg);
 }

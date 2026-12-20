@@ -154,6 +154,19 @@ function validateSchedule(input: unknown): NoteSchedule | null | undefined {
   ) {
     return
   }
+  const schedule = {
+    kind: "timed",
+    start: value.start,
+    end: value.end,
+    timeZone: value.timeZone,
+  } as const
+  const range = timedRange(schedule)
+  if (range && range.end > range.start) {
+    return schedule
+  }
+}
+
+export function timedRange(value: Extract<NoteSchedule, { kind: "timed" }>) {
   try {
     const formatter = new Intl.DateTimeFormat("en-GB", {
       timeZone: value.timeZone,
@@ -167,14 +180,7 @@ function validateSchedule(input: unknown): NoteSchedule | null | undefined {
     })
     const start = timestamp(value.start, formatter)
     const end = timestamp(value.end, formatter)
-    if (start !== undefined && end !== undefined && end > start) {
-      return {
-        kind: "timed",
-        start: value.start,
-        end: value.end,
-        timeZone: value.timeZone,
-      }
-    }
+    if (start !== undefined && end !== undefined) return { start, end }
   } catch {
     return undefined
   }
