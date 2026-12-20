@@ -10,8 +10,6 @@ const dev = {
   dbPort: "5432",
   passwordKey: "PG_DEV_PASSWORD",
   appPort: 3000,
-  smtpPort: "1025",
-  mailPort: 8025,
   nodeEnv: "development",
 }
 const test = {
@@ -79,16 +77,7 @@ function validate(env, target) {
     PHASE2_TEST: target === test ? "1" : "0",
     DATABASE_URL: dsn,
     BETTER_AUTH_SECRET: secret,
-    PAIR_OWNER_EMAIL: env.PAIR_OWNER_EMAIL?.trim() ?? "",
-    YANDEX_CLIENT_ID: env.YANDEX_CLIENT_ID?.trim() ?? "",
-    YANDEX_CLIENT_SECRET: env.YANDEX_CLIENT_SECRET?.trim() ?? "",
-    SMTP_HOST: env.SMTP_HOST?.trim() ?? "",
-    SMTP_PORT: env.SMTP_PORT?.trim() ?? "",
-    SMTP_MODE: env.SMTP_MODE?.trim() ?? "",
-    SMTP_FROM:
-      target === test
-        ? required(env, "SMTP_FROM")
-        : (env.SMTP_FROM?.trim() ?? ""),
+    ...(target === test ? { SMTP_FROM: required(env, "SMTP_FROM") } : {}),
     SMTP_USER: "",
     SMTP_PASSWORD: "",
   }

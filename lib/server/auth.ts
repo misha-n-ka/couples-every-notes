@@ -7,8 +7,6 @@ import { betterAuth } from "better-auth"
 import { genericOAuth, yandex } from "better-auth/plugins/generic-oauth"
 import { and, eq } from "drizzle-orm"
 import { drizzle } from "drizzle-orm/node-postgres"
-import { after } from "next/server"
-import { createTransport } from "nodemailer"
 import { Pool } from "pg"
 
 import * as schema from "./schema"
@@ -62,47 +60,6 @@ const poolOptions = {
 const pool = new Pool(poolOptions)
 pool.on("error", () => console.error("DATABASE_POOL_ERROR"))
 export const db = drizzle({ client: pool, schema })
-
-// Invitations still use SMTP. Signing in through Yandex does not require mail.
-export function scheduleAccountMail(to: string, subject: string, text: string) {
-  after(async () => {
-    try {
-      const smtpMode = required("SMTP_MODE")
-      const smtpHost = required("SMTP_HOST")
-      const smtpPort = Number(required("SMTP_PORT"))
-      const smtpFrom = required("SMTP_FROM")
-      if (
-        !["mailpit", "smtps", "starttls"].includes(smtpMode) ||
-        !Number.isInteger(smtpPort) ||
-        smtpPort < 1 ||
-        smtpPort > 65535 ||
-        (smtpMode === "mailpit" && smtpHost !== "127.0.0.1")
-      ) {
-        throw new Error("Invalid SMTP configuration")
-      }
-      const mailpit = smtpMode === "mailpit"
-      const smtp = createTransport({
-        host: smtpHost,
-        port: smtpPort,
-        secure: smtpMode === "smtps",
-        requireTLS: smtpMode === "starttls",
-        ignoreTLS: mailpit,
-        tls: { rejectUnauthorized: true },
-        auth: mailpit
-          ? undefined
-          : { user: required("SMTP_USER"), pass: required("SMTP_PASSWORD") },
-        connectionTimeout: 3000,
-        greetingTimeout: 3000,
-        socketTimeout: 5000,
-      })
-
-      await smtp.sendMail({ from: smtpFrom, to, subject, text })
-    } catch {
-      console.error("AUTH_MAIL_DELIVERY_FAILED")
-    }
-  })
-  return Promise.resolve()
-}
 
 export const auth = betterAuth({
   baseURL: authOrigin,

@@ -1,35 +1,35 @@
 import "server-only"
 
 import { createHash, randomBytes } from "node:crypto"
-import { and, eq, gt, sql } from "drizzle-orm"
+import { and, asc, eq, gt, inArray, isNull, sql } from "drizzle-orm"
 
 import { db } from "./auth"
-import { pairInvitations, pairs, profiles, session, user } from "./schema"
+import {
+  pairInvitations,
+  pairMembers,
+  pairs,
+  profiles,
+  session,
+  user,
+} from "./schema"
 
 export type PairStatus = {
-  pair: { id: string; role: "owner" | "partner"; hasPartner: boolean } | null
-  canInvite: boolean
+  pair: { id: string } | null
+  hasInvitation: boolean
 }
 
 type Identity = { userId: string; sessionId: string }
-type PairTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0]
+type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0]
 
-const ownerEmail = process.env.PAIR_OWNER_EMAIL?.trim().toLowerCase()
-const invitationAge = 24 * 60 * 60 * 1000
+const unavailable = { status: 404, code: "INVITE_UNAVAILABLE" } as const
+const occupied = { status: 409, code: "ALREADY_PAIRED" } as const
+const signedOut = { status: 401, code: "AUTH_REQUIRED" } as const
 
 function hashToken(token: string) {
   return createHash("sha256").update(token).digest("hex")
 }
 
-function accountQuery(database: typeof db | PairTransaction, id: string) {
-  return database
-    .select({ email: user.email, profileId: profiles.id })
-    .from(user)
-    .leftJoin(profiles, eq(profiles.authUserId, user.id))
-    .where(and(eq(user.id, id), eq(user.emailVerified, true)))
-}
-
-async function activeAccount(tx: PairTransaction, identity: Identity) {
+async function lockSession(tx: Transaction, identity: Identity) {
   const [active] = await tx
     .select({ id: session.id })
     .from(session)
@@ -41,130 +41,149 @@ async function activeAccount(tx: PairTransaction, identity: Identity) {
       )
     )
     .for("key share")
-  if (!active) return
-
-  const [account] = await accountQuery(tx, identity.userId)
-  return account
+  return !!active
 }
 
-async function ensureProfile(tx: PairTransaction, userId: string) {
-  const [created] = await tx
+// Accounts exist before the first note/profile. Lock them in the same order
+// for A→B and B→A, then read membership in a fresh statement after any wait.
+async function lockAccounts(tx: Transaction, ids: string[]) {
+  const locked = await tx
+    .select({ id: user.id })
+    .from(user)
+    .where(inArray(user.id, ids))
+    .orderBy(asc(user.id))
+    .for("no key update")
+  return locked.length === ids.length
+}
+
+async function ensureProfile(tx: Transaction, userId: string) {
+  await tx
     .insert(profiles)
     .values({ authUserId: userId })
     .onConflictDoNothing({ target: profiles.authUserId })
-    .returning({ id: profiles.id })
-
-  if (created) return created.id
-
-  const [existing] = await tx
+  const [profile] = await tx
     .select({ id: profiles.id })
     .from(profiles)
     .where(eq(profiles.authUserId, userId))
+  if (!profile) throw new Error("PROFILE_WRITE_UNCONFIRMED")
+  return profile.id
+}
 
-  if (!existing) throw new Error("Pair profile was not persisted")
-  return existing.id
+async function hasPair(tx: Transaction, userId: string) {
+  const [member] = await tx
+    .select({ id: pairMembers.pairId })
+    .from(pairMembers)
+    .innerJoin(profiles, eq(profiles.id, pairMembers.profileId))
+    .where(eq(profiles.authUserId, userId))
+  return !!member
 }
 
 export async function getPairStatus(userId: string): Promise<PairStatus> {
-  const [account] = await accountQuery(db, userId)
-  if (!account) return { pair: null, canInvite: false }
-
-  const [active] = await db.select().from(pairs).limit(1)
-  if (!active) return { pair: null, canInvite: account.email === ownerEmail }
-
-  const role =
-    account.profileId === active.ownerProfileId
-      ? "owner"
-      : account.profileId && account.profileId === active.partnerProfileId
-        ? "partner"
-        : null
-  if (!role) return { pair: null, canInvite: false }
-
-  const hasPartner = active.partnerProfileId !== null
+  const [status] = await db
+    .select({
+      pairId: pairMembers.pairId,
+      hasInvitation: sql<boolean>`coalesce(${pairInvitations.expiresAt} > clock_timestamp(),false)`,
+    })
+    .from(profiles)
+    .leftJoin(pairMembers, eq(pairMembers.profileId, profiles.id))
+    .leftJoin(
+      pairInvitations,
+      eq(pairInvitations.inviterProfileId, profiles.id)
+    )
+    .where(eq(profiles.authUserId, userId))
   return {
-    pair: { id: active.id, role, hasPartner },
-    canInvite: role === "owner" && !hasPartner,
+    pair: status?.pairId ? { id: status.pairId } : null,
+    hasInvitation: status?.hasInvitation ?? false,
   }
 }
 
-export function createPairInvitation(identity: Identity, email: string) {
+export function createPairInvitation(identity: Identity) {
   return db.transaction(async (tx) => {
-    const account = await activeAccount(tx, identity)
-    if (!account) return { status: 401, code: "AUTH_REQUIRED" } as const
-
-    let [pair] = await tx.select().from(pairs).for("update")
-    let profileId = account.profileId
-    if (!pair) {
-      if (account.email !== ownerEmail) {
-        return { status: 403, code: "PAIR_ACCESS_DENIED" } as const
-      }
-      if (account.email === email) {
-        return { status: 400, code: "PAIR_SELF_INVITE" } as const
-      }
-
-      profileId ??= await ensureProfile(tx, identity.userId)
-      const [created] = await tx
-        .insert(pairs)
-        .values({ ownerProfileId: profileId })
-        .onConflictDoNothing({ target: pairs.singleton })
-        .returning()
-      pair = created
-      if (!pair) [pair] = await tx.select().from(pairs).for("update")
-      if (!pair) throw new Error("Pair was not persisted")
-    }
-
-    if (pair.ownerProfileId !== profileId) {
-      return { status: 403, code: "PAIR_ACCESS_DENIED" } as const
-    }
-    if (pair.partnerProfileId)
-      return { status: 409, code: "PAIR_FULL" } as const
-    if (account.email === email)
-      return { status: 400, code: "PAIR_SELF_INVITE" } as const
-
+    if (
+      !(await lockSession(tx, identity)) ||
+      !(await lockAccounts(tx, [identity.userId]))
+    )
+      return signedOut
+    if (await hasPair(tx, identity.userId)) return occupied
+    const inviterProfileId = await ensureProfile(tx, identity.userId)
     const token = randomBytes(32).toString("hex")
     const invitation = {
-      email,
       tokenHash: hashToken(token),
-      expiresAt: new Date(Date.now() + invitationAge),
+      expiresAt: sql`clock_timestamp() + interval '24 hours'`,
     }
     await tx
       .insert(pairInvitations)
-      .values({ pairId: pair.id, ...invitation })
-      .onConflictDoUpdate({ target: pairInvitations.pairId, set: invitation })
-
+      .values({ inviterProfileId, ...invitation })
+      .onConflictDoUpdate({
+        target: pairInvitations.inviterProfileId,
+        set: invitation,
+      })
     return { status: 200, token } as const
+  })
+}
+
+async function findInvitation(tx: Transaction, token: string) {
+  const [invitation] = await tx
+    .select({
+      profileId: profiles.id,
+      userId: user.id,
+      name: user.name,
+    })
+    .from(pairInvitations)
+    .innerJoin(profiles, eq(profiles.id, pairInvitations.inviterProfileId))
+    .innerJoin(user, eq(user.id, profiles.authUserId))
+    .leftJoin(pairMembers, eq(pairMembers.profileId, profiles.id))
+    .where(
+      and(
+        eq(pairInvitations.tokenHash, hashToken(token)),
+        gt(pairInvitations.expiresAt, sql`clock_timestamp()`),
+        isNull(pairMembers.profileId)
+      )
+    )
+  return invitation
+}
+
+export function previewPairInvitation(identity: Identity, token: string) {
+  return db.transaction(async (tx) => {
+    if (!(await lockSession(tx, identity))) return signedOut
+    if (await hasPair(tx, identity.userId)) return occupied
+    const invitation = await findInvitation(tx, token)
+    if (!invitation || invitation.userId === identity.userId) return unavailable
+    const [recipient] = await tx
+      .select({ name: user.name })
+      .from(user)
+      .where(eq(user.id, identity.userId))
+    if (!recipient) return signedOut
+    return {
+      status: 200,
+      inviterName: invitation.name,
+      recipientName: recipient.name,
+    } as const
   })
 }
 
 export function acceptPairInvitation(identity: Identity, token: string) {
   return db.transaction(async (tx) => {
-    const account = await activeAccount(tx, identity)
-    if (!account) return { status: 401, code: "AUTH_REQUIRED" } as const
-
-    const invalid = { status: 404, code: "INVITE_UNAVAILABLE" } as const
-    const [pair] = await tx.select().from(pairs).for("update")
-    if (!pair || pair.partnerProfileId) return invalid
-
-    const [invitation] = await tx
-      .select({ pairId: pairInvitations.pairId })
-      .from(pairInvitations)
-      .where(
-        and(
-          eq(pairInvitations.pairId, pair.id),
-          eq(pairInvitations.tokenHash, hashToken(token)),
-          eq(pairInvitations.email, account.email),
-          gt(pairInvitations.expiresAt, sql`clock_timestamp()`)
-        )
-      )
-    if (!invitation || account.profileId === pair.ownerProfileId) return invalid
-
-    const partnerProfileId =
-      account.profileId ?? (await ensureProfile(tx, identity.userId))
+    if (!(await lockSession(tx, identity))) return signedOut
+    const candidate = await findInvitation(tx, token)
+    if (!candidate || candidate.userId === identity.userId) return unavailable
+    if (!(await lockAccounts(tx, [candidate.userId, identity.userId])))
+      return unavailable
+    if (await hasPair(tx, identity.userId)) return occupied
+    const invitation = await findInvitation(tx, token)
+    if (!invitation || invitation.profileId !== candidate.profileId)
+      return unavailable
+    const partnerProfileId = await ensureProfile(tx, identity.userId)
+    const ownerProfileId = invitation.profileId
+    await tx.insert(pairs).values({ ownerProfileId, partnerProfileId })
     await tx
-      .update(pairs)
-      .set({ partnerProfileId })
-      .where(eq(pairs.id, pair.id))
-    await tx.delete(pairInvitations).where(eq(pairInvitations.pairId, pair.id))
+      .delete(pairInvitations)
+      .where(
+        inArray(pairInvitations.inviterProfileId, [
+          ownerProfileId,
+          partnerProfileId,
+        ])
+      )
     return { status: 200 } as const
   })
 }

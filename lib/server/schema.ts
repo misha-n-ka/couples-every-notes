@@ -120,14 +120,14 @@ export const pairs = pgTable(
   "pair",
   {
     id: uuid("id").defaultRandom().primaryKey(),
-    singleton: boolean("singleton").default(true).notNull().unique(),
     ownerProfileId: uuid("owner_profile_id")
       .notNull()
       .references(() => profiles.id),
-    partnerProfileId: uuid("partner_profile_id").references(() => profiles.id),
+    partnerProfileId: uuid("partner_profile_id")
+      .notNull()
+      .references(() => profiles.id),
   },
   (table) => [
-    check("pair_singleton_check", sql`${table.singleton}`),
     check(
       "pair_distinct_profiles_check",
       sql`${table.ownerProfileId} <> ${table.partnerProfileId}`
@@ -135,11 +135,20 @@ export const pairs = pgTable(
   ]
 )
 
-export const pairInvitations = pgTable("pair_invitation", {
-  pairId: uuid("pair_id")
+// Maintained by a database trigger so a profile cannot occupy either seat twice.
+export const pairMembers = pgTable("pair_member", {
+  profileId: uuid("profile_id")
     .primaryKey()
-    .references(() => pairs.id),
-  email: text("email").notNull(),
+    .references(() => profiles.id),
+  pairId: uuid("pair_id")
+    .notNull()
+    .references(() => pairs.id, { onDelete: "cascade" }),
+})
+
+export const pairInvitations = pgTable("pair_invitation", {
+  inviterProfileId: uuid("inviter_profile_id")
+    .primaryKey()
+    .references(() => profiles.id),
   tokenHash: text("token_hash").notNull().unique(),
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
 })

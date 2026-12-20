@@ -68,14 +68,25 @@ export async function POST(request: Request) {
     }
     const forwarded = forwardedHeaders(request)
     if (!forwarded) return error(503, "AUTH_UNAVAILABLE")
+    // Only a fixed destination can be selected. Never accept a callback URL from the browser.
+    const resumePair =
+      !linking && "returnTo" in parsed.value && parsed.value.returnTo === "pair"
+    const destination = linking
+      ? "/profile"
+      : resumePair
+        ? "/pair/accept?resume=1"
+        : "/"
     const response = await auth.handler(
       new Request(new URL(pathname, authOrigin), {
         method: "POST",
         headers: forwarded,
         body: JSON.stringify({
           provider: "yandex",
-          callbackURL: new URL(linking ? "/profile" : "/", authOrigin).href,
-          errorCallbackURL: new URL("/?error=oauth", authOrigin).href,
+          callbackURL: new URL(destination, authOrigin).href,
+          errorCallbackURL: new URL(
+            resumePair ? "/pair/accept?resume=1&error=oauth" : "/?error=oauth",
+            authOrigin
+          ).href,
           disableRedirect: true,
         }),
       })

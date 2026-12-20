@@ -2,6 +2,7 @@ import { createHmac, randomBytes, randomUUID } from "node:crypto"
 import {
   test as base,
   expect,
+  type Browser,
   type BrowserContext,
   type Page,
 } from "@playwright/test"
@@ -10,14 +11,14 @@ import { Pool } from "pg"
 
 import { authSecret, baseURL, flowDatabaseURL } from "./environment"
 
-type TestAccount = {
+export type TestAccount = {
   page: Page
   context: BrowserContext
   userId: string
   reauthenticate: () => Promise<void>
 }
 
-async function withAccount(
+export async function withAccount(
   context: BrowserContext,
   page: Page,
   runTest: (account: TestAccount) => Promise<void>
@@ -69,21 +70,30 @@ async function withAccount(
   }
 }
 
+async function separateAccount(
+  { browser }: { browser: Browser },
+  use: (account: TestAccount) => Promise<void>
+) {
+  const context = await browser.newContext({ baseURL })
+  try {
+    await withAccount(context, await context.newPage(), use)
+  } finally {
+    await context.close()
+  }
+}
+
 export const test = base.extend<{
   account: TestAccount
   otherAccount: TestAccount
+  thirdAccount: TestAccount
+  fourthAccount: TestAccount
 }>({
   account: async ({ context, page }, use) => {
     await withAccount(context, page, use)
   },
-  otherAccount: async ({ browser }, use) => {
-    const context = await browser.newContext({ baseURL })
-    try {
-      await withAccount(context, await context.newPage(), use)
-    } finally {
-      await context.close()
-    }
-  },
+  otherAccount: separateAccount,
+  thirdAccount: separateAccount,
+  fourthAccount: separateAccount,
 })
 
 export { expect }

@@ -218,7 +218,6 @@ const routeHooks = registerHooks({
         export const getVerifiedSession = async () => ({ identity: state.identity })
         export const privateHeaders = () => new Headers({ 'Cache-Control': 'private, no-store' })
         export const readJsonBody = globalThis.securityReadJsonBody
-        export const scheduleAccountMail = () => { state.calls.push('mail') }
         export const db = { select: () => { throw Error('synthetic-secret-database-error') }, transaction: () => { throw Error('synthetic-secret-database-error') } }
       `,
       }
@@ -244,6 +243,7 @@ const routeHooks = registerHooks({
         const state = globalThis.securityBoundaryTest
         export const getPairStatus = async () => { state.calls.push('pair'); throw Error('synthetic-secret-database-error') }
         export const createPairInvitation = async () => { state.calls.push('invite'); throw Error('synthetic-secret-database-error') }
+        export const previewPairInvitation = async () => { state.calls.push('preview'); return {status: 404,code: 'INVITE_UNAVAILABLE'} }
         export const acceptPairInvitation = async () => { state.calls.push('accept'); throw Error('synthetic-secret-database-error') }
       `,
       }
@@ -318,12 +318,7 @@ test("mutations reject a foreign or absent Origin before writes", async () => {
     assert.equal(
       (
         await pairAction.POST(
-          request(
-            "/api/pair/invite",
-            "POST",
-            { email: "test@example.org" },
-            headers
-          ),
+          request("/api/pair/invite", "POST", {}, headers),
           inviteParams
         )
       ).status,
@@ -359,12 +354,7 @@ test("mutations reject stale session view before writing", async () => {
   assert.equal(
     (
       await pairAction.POST(
-        request(
-          "/api/pair/invite",
-          "POST",
-          { email: "test@example.org" },
-          headers
-        ),
+        request("/api/pair/invite", "POST", {}, headers),
         inviteParams
       )
     ).status,
@@ -425,4 +415,27 @@ test("backend errors do not expose database details", async () => {
       /synthetic-secret-database-error/
     )
   }
+})
+
+test("invitation actions reject stale consent, anonymous requests and legacy email input", async () => {
+  for (const action of ["invite", "preview", "accept"]) {
+    const send = (body: unknown, headers: Record<string, string> = {}) =>
+      pairAction.POST(request("/api/pair/" + action, "POST", body, headers), {
+        params: Promise.resolve({ action }),
+      })
+    const data = action === "invite" ? {} : { token: "a".repeat(64) }
+    state.identity = identity
+    assert.equal(
+      (await send(data, { origin: "https://elsewhere.invalid" })).status,
+      403
+    )
+    assert.equal((await send(data, { "X-Session-View": "old" })).status, 409)
+    assert.equal(
+      (await send({ ...data, email: "test@example.invalid" })).status,
+      422
+    )
+    state.identity = null
+    assert.equal((await send(data)).status, 401)
+  }
+  assert.deepEqual(state.calls, [])
 })

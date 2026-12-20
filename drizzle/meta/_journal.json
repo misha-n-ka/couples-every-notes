@@ -22,6 +22,13 @@
       "when": 1796803200000,
       "tag": "0002_note_row_security",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797788416174,
+      "tag": "0003_pair_invitation",
+      "breakpoints": true
     }
   ]
 }

@@ -3,6 +3,8 @@ import { randomBytes, randomUUID } from "node:crypto"
 import { setTimeout } from "node:timers/promises"
 import { promisify } from "node:util"
 
+import { checkPairMigration } from "./check-pair-migration.mjs"
+
 const exec = promisify(execFile)
 const containerName = `couples-e2e-${randomUUID()}`
 const password = randomBytes(24).toString("hex")
@@ -64,6 +66,8 @@ try {
     DATABASE_URL: databaseURL,
   }
 
+  await checkPairMigration(databaseURL)
+  console.log("E2E_PAIR_MIGRATION_OK")
   await exec(process.execPath, ["scripts/migrate.mjs"], {
     env,
     timeout: 75_000,
