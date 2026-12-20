@@ -148,7 +148,9 @@ export function previewPairInvitation(identity: Identity, token: string) {
     if (!(await lockSession(tx, identity))) return signedOut
     if (await hasPair(tx, identity.userId)) return occupied
     const invitation = await findInvitation(tx, token)
-    if (!invitation || invitation.userId === identity.userId) return unavailable
+    if (!invitation) return unavailable
+    if (invitation.userId === identity.userId)
+      return { status: 409, code: "OWN_INVITATION" } as const
     const [recipient] = await tx
       .select({ name: user.name })
       .from(user)

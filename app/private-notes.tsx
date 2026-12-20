@@ -1119,6 +1119,8 @@ function NotesView({
       {section === "shared" && pairStatus && (
         <PairControls
           status={pairStatus}
+          checking={retrying || pairPending}
+          onCheck={onRetry}
           sessionView={session.view}
           getGeneration={session.getGeneration}
           onChange={onPairChange}

@@ -14,12 +14,12 @@ async function sessionHeaders(account: TestAccount) {
 
 function tokenFrom(link: string) {
   const url = new URL(link)
-  const token = new URLSearchParams(url.hash.slice(1)).get("token")
+  const token = url.hash.slice(2)
   if (
     url.origin !== baseURL ||
     url.pathname !== "/pair/accept" ||
     url.search ||
-    !token ||
+    !url.hash.startsWith("#/") ||
     !/^[a-f0-9]{64}$/.test(token)
   )
     throw new Error("Invalid invitation URL")
@@ -102,6 +102,7 @@ test("A–B: ссылка, отмена, две независимые пары 
   await page.getByRole("button", { name: "Создать ссылку" }).press("Enter")
   const field = page.getByLabel("Ссылка для приглашения")
   await expect(field).toBeVisible()
+  await expect(page.getByText(/Ждём подтверждения/)).toBeVisible()
   const link = await field.inputValue()
   tokenFrom(link)
   await a.context.grantPermissions(["clipboard-read", "clipboard-write"], {
@@ -149,6 +150,11 @@ test("A–B: ссылка, отмена, две независимые пары 
   await expect(
     second.getByText("Общие заметки доступны обоим участникам.")
   ).toBeVisible()
+  await page.getByRole("button", { name: "Проверить статус" }).click()
+  await expect(
+    page.getByText("Общие заметки доступны обоим участникам.")
+  ).toBeVisible()
+  await expect(field).toHaveCount(0)
   const space = (await status(a)).pair
   expect(space).toBeTruthy()
   expect((await status(b)).pair).toEqual(space)
@@ -266,6 +272,50 @@ test("A–B: ссылка, отмена, две независимые пары 
   }
 })
 
+test("Автор видит уведомление, а партнёр может принять ту же ссылку", async ({
+  account: a,
+  otherAccount: b,
+}) => {
+  const link = await issue(a)
+  await a.page.goto(link)
+  await expect(a.page.getByRole("main").getByRole("status")).toContainText(
+    "Вы открыли свою ссылку"
+  )
+  await expect(a.page.getByRole("dialog")).toHaveCount(0)
+  await expect(a.page).toHaveURL(baseURL + "/pair/accept")
+  expect(await accept(a, link)).toBe(404)
+  expect(await status(a)).toEqual({ pair: null, hasInvitation: true })
+  await b.page.goto(link)
+  await b.page.getByRole("button", { name: "Создать пространство" }).click()
+  await expect(b.page).toHaveURL(baseURL + "/?section=shared")
+  expect((await status(a)).pair).toBeTruthy()
+})
+
+test("Восстановление ссылки без фрагмента и после потери вкладки при входе", async ({
+  account: a,
+  otherAccount: b,
+}) => {
+  const link = await issue(a)
+  const page = b.page
+  await page.goto("/pair/accept")
+  await expect(page.getByRole("main").getByRole("alert")).toContainText(
+    "Ссылка открылась не полностью"
+  )
+  await page.goto("/pair/accept?resume=1")
+  await expect(page.getByRole("main").getByRole("alert")).toContainText(
+    "не удалось восстановить приглашение"
+  )
+  await page.getByRole("textbox").fill(link)
+  await page.getByRole("button", { name: "Проверить приглашение" }).click()
+  await expect(page.getByRole("dialog")).toBeVisible()
+  await expect(page).toHaveURL(baseURL + "/pair/accept")
+  expect((await status(a)).hasInvitation).toBe(true)
+  await page.keyboard.press("Escape")
+  await expect(page).toHaveURL(baseURL + "/")
+  await page.goto(link.replace("#/", "#token%3D"))
+  await expect(page.getByRole("dialog")).toBeVisible()
+})
+
 test("E–F: замена, подмена, истечение, своя ссылка и изменение членства", async ({
   account: a,
   otherAccount: b,
@@ -274,7 +324,10 @@ test("E–F: замена, подмена, истечение, своя ссыл
   const old = await issue(a)
   const link = await issue(a)
   expect(await accept(b, old)).toBe(404)
-  expect(await accept(a, link)).toBe(404)
+  await a.page.goto(old)
+  await expect(a.page.getByRole("main").getByRole("alert")).toContainText(
+    "Ссылка больше не действует"
+  )
   expect(
     await accept(
       b,
@@ -348,6 +401,41 @@ test("G: один получатель двух ссылок", async ({
     members.filter((s) => s.pair?.id === members[1].pair?.id)
   ).toHaveLength(2)
   expect(members.filter((s) => s.pair === null)).toHaveLength(1)
+})
+
+test("Назад из Яндекса и переход на главную не расходуют приглашение", async ({
+  account: a,
+  otherAccount: b,
+}) => {
+  const link = await issue(a)
+  const { page, context } = b
+  await context.clearCookies()
+  await page.route("**/api/auth/sign-in/social", (route) =>
+    route.fulfill({
+      json: { url: "https://oauth.yandex.com/authorize?state=synthetic" },
+    })
+  )
+  await page.route("https://oauth.yandex.com/**", (route) =>
+    route.fulfill({
+      contentType: "text/html; charset=utf-8",
+      body: "<p>Ввод кода</p>",
+    })
+  )
+  await page.goto(link)
+  const login = page.getByRole("button", { name: "Войти через Яндекс" })
+  await login.click()
+  await expect(page.getByText("Ввод кода")).toBeVisible()
+  await page.goBack()
+  await expect(page.getByRole("main").getByRole("alert")).toContainText(
+    "Вход не завершён"
+  )
+  await expect(login).toBeEnabled()
+  await page.getByRole("link", { name: "На главную" }).click()
+  await expect(page).toHaveURL(baseURL + "/")
+  expect(await status(a)).toEqual({ pair: null, hasInvitation: true })
+  await b.reauthenticate()
+  await page.goto(link)
+  await expect(page.getByRole("dialog")).toBeVisible()
 })
 
 test("C–D: возврат после Яндекса, отмена и повторный вход существующего пользователя", async ({

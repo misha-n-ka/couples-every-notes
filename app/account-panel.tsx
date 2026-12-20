@@ -87,6 +87,8 @@ export function YandexSignIn({ sessionView, invitationToken }: SignInProps) {
       // Only this tab needs the invitation. Never include it in the OAuth request.
       if (invitationToken) {
         sessionStorage.setItem("pair-invitation", invitationToken)
+        // Back from the provider returns to the cleaned URL without its fragment.
+        window.history.replaceState({ pairLogin: true }, "")
       } else {
         // A fresh sign-in must not resume an abandoned invitation.
         clearPendingInvitation()
