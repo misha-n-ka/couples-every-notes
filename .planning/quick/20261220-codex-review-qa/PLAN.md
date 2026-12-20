@@ -1,6 +1,6 @@
-# Модуль 6 · приёмка валидатора codex-review
+# Приёмка валидатора codex-review
 
-Общая задача для двух независимых субагентов — проверить решение валидатора для последнего коммита PR. [Валидатор](../../../.github/scripts/codex_review.py) и [тесты](../../../.github/scripts/test_codex_review.py) совпадают с версией `e034ac5` из [PR №12](https://github.com/misha-n-ka/couples-every-notes/pull/12).
+Общая задача для двух независимых субагентов — проверить решение валидатора для последнего коммита PR. [Валидатор](../../../.github/scripts/codex_review.py) и [тесты](../../../.github/scripts/test_codex_review.py) совпадают с версией `e034ac5`.
 
 Проверенную версию можно воспроизвести на `main` в коммите [77f1af4](https://github.com/misha-n-ka/couples-every-notes/commit/77f1af4d6599fb9acb4d24884a1e7d6fe9a6f844). Идентификаторы Git для содержимого файлов совпадают с проверенными агентами.
 
