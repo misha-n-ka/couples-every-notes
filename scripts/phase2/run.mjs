@@ -77,6 +77,8 @@ function validate(env, target) {
     PHASE2_TEST: target === test ? "1" : "0",
     DATABASE_URL: dsn,
     BETTER_AUTH_SECRET: secret,
+    YANDEX_CLIENT_ID: env.YANDEX_CLIENT_ID?.trim() ?? "",
+    YANDEX_CLIENT_SECRET: env.YANDEX_CLIENT_SECRET?.trim() ?? "",
     ...(target === test ? { SMTP_FROM: required(env, "SMTP_FROM") } : {}),
     SMTP_USER: "",
     SMTP_PASSWORD: "",
@@ -97,7 +99,16 @@ MAILPIT_URL=http://127.0.0.1:18025
 SMTP_USER=fixture-user
 SMTP_PASSWORD=fixture-smtp
 `)
-  const checked = validate(fixture, test)
+  const checked = validate(
+    {
+      ...fixture,
+      YANDEX_CLIENT_ID: "  fixture-client  ",
+      YANDEX_CLIENT_SECRET: "  fixture-only  ",
+    },
+    test
+  )
+  assert.equal(checked.YANDEX_CLIENT_ID, "fixture-client")
+  assert.equal(checked.YANDEX_CLIENT_SECRET, "fixture-only")
   assert.equal(checked.PHASE2_TEST, "1")
   assert.equal(checked.SMTP_USER, "")
   assert.equal(checked.SMTP_PASSWORD, "")
