@@ -320,7 +320,7 @@ export function UpcomingEvents({
   return (
     <aside
       aria-labelledby="upcoming"
-      className="min-w-0 rounded-(--radius-card) border bg-card p-5 shadow-card"
+      className="min-w-0 rounded-(--radius-card) border border-primary/25 bg-secondary p-5 shadow-card"
     >
       <h2
         id="upcoming"
@@ -330,12 +330,12 @@ export function UpcomingEvents({
         Ближайшие события
       </h2>
       {upcoming.length ? (
-        <ul className="my-3 divide-y">
+        <ul className="my-3 divide-y divide-primary/20">
           {upcoming.map(({ id, title, schedule }) => (
-            <li key={id}>
+            <li key={id} className="py-2">
               <button
                 type="button"
-                className="grid w-full gap-1 rounded-lg px-2 py-4 text-left hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring"
+                className="grid w-full gap-1 rounded-lg p-2 text-left hover:bg-card focus-visible:ring-2 focus-visible:ring-ring"
                 onClick={(event) => onOpen(id, event.currentTarget)}
               >
                 <span className="line-clamp-2 font-semibold wrap-anywhere">
@@ -351,7 +351,11 @@ export function UpcomingEvents({
           Ближайших событий нет
         </p>
       )}
-      <Button variant="secondary" className="w-full" onClick={onCalendar}>
+      <Button
+        variant="secondary"
+        className="w-full border-primary/25 bg-card"
+        onClick={onCalendar}
+      >
         Открыть календарь
       </Button>
     </aside>

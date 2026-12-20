@@ -135,6 +135,8 @@ function NoteCard({
   onEdit: (trigger: HTMLElement) => void
   cardRef?: Ref<HTMLButtonElement>
 }) {
+  const Icon = note.schedule ? CalendarDays : NotebookPen
+
   return (
     <Card
       interactive
@@ -142,7 +144,7 @@ function NoteCard({
     >
       <CardHeader className="flex flex-1 flex-col gap-3">
         <div className="grid size-10 place-items-center rounded-full bg-secondary text-primary">
-          <NotebookPen className="size-5" />
+          <Icon aria-hidden="true" className="size-5" />
         </div>
         <CardTitle className="line-clamp-2 text-xl/6 font-semibold tracking-tight wrap-anywhere">
           {note.title}
