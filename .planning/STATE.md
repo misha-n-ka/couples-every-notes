@@ -4,11 +4,11 @@ milestone: v1.0
 milestone_name: MVP
 current_phase: 03
 current_phase_name: Приглашение партнёра и общие заметки
-status: verification
-stopped_at: Локальная приёмка фазы 3 пройдена. Следующая фаза требует отдельного поручения.
-last_updated: "2026-12-20"
-last_activity: 2026-12-20
-last_activity_desc: Проверены приглашения по ссылке и изоляция двух пар.
+status: phase_complete
+stopped_at: Фаза 3 завершена и вошла в main. Следующая фаза требует отдельного поручения.
+last_updated: "2026-12-21"
+last_activity: 2026-12-21
+last_activity_desc: "В main вошли PR #23 и #24. Сверены результаты фаз и оставшиеся задачи."
 progress:
   total_phases: 6
   completed_phases: 3
@@ -24,20 +24,20 @@ progress:
 See: [PROJECT.md](PROJECT.md)
 
 **Core value:** Желания и совместные планы пары в одном месте с приватностью личных идей.
-**Current focus:** [Отчёт фазы 3](phases/03-priglashenie-partnera-i-obschie-zametki/03-01-SUMMARY.md). Внешняя проверка через настоящие аккаунты Яндекса остаётся открытой.
+**Current focus:** [Фаза 3](phases/03-priglashenie-partnera-i-obschie-zametki/03-01-SUMMARY.md) завершена. Следующий этап — согласование оставшихся работ по событиям и экспорту `.ics`. Расписание, месячный календарь и ближайшие события уже доступны в `main`.
 
 ## Current Position
 
 Phase: 03 of 6 (Приглашение партнёра и общие заметки)
 Plan: 03-01 … 03-03
-Status: Локальная приёмка завершена.
-Last activity: 2026-12-20 — проверены приглашения по ссылке, изоляция двух пар и миграция.
+Status: Phase 3 complete
+Last activity: 2026-12-21 — приняты приглашения по ссылке и доработки интерфейса событий.
 Progress: 50% (3 из 6 фаз)
 
 ## Последние подтверждённые результаты
 
-- Фаза 3. На одном production-образе прошли гостевые сценарии 4/4 и пользовательские 11/11. Модульные проверки 48/48. Внешняя часть OAuth имитируется.
-- До фазы 3 локально оба браузерных набора прошли на одном production-образе (guest 4/4, flows 3/3), unit/regression — 46/46. E2E использует тестовые сессии. Проверка прогона GitHub Actions остаётся открытой. [Отчёт production E2E](quick/20261208-production-e2e/SUMMARY.md).
+- [PR #23](https://github.com/misha-n-ka/couples-every-notes/pull/23) вошёл в `main` после исправления передачи параметров Яндекса в тестовый сервер. [CI](https://github.com/misha-n-ka/couples-every-notes/actions/runs/50661233866) и повторное ревью завершены. Локально на одном production-образе прошли guest 4/4 и flows 11/11, модульные тесты 48/48. Внешний OAuth имитировался.
+- [PR #24](https://github.com/misha-n-ka/couples-every-notes/pull/24) добавил значок календаря для заметок с расписанием, выделил ближайшие события и обновил расположение кнопок приглашения. [CI прошёл](https://github.com/misha-n-ka/couples-every-notes/actions/runs/50663448938).
 - 2026-12-20 пользователь подтвердил, что авторизация через Яндекс развёрнута и работает корректно. Подробные результаты отдельных сценариев OAuth не зафиксированы.
 - Текущие версии CI и healthcheck описаны в [руководстве по разработке](../docs/development.md#github-actions) и [руководстве по развёртыванию](../docs/deployment.md). Результаты подготовительного [аудита безопасности](SECURITY.md) и [проверки публикации](PUBLICATION-REVIEW.md) зафиксированы отдельно.
 
@@ -51,7 +51,7 @@ Progress: 50% (3 из 6 фаз)
 
 ### Pending Todos
 
-- Подтвердить GitHub-прогон текущего CI, обязательный `ci-gate` в ruleset `main` и блокировку merge при ошибке. [Критерии приёмки CI](quick/20261206-ci-cd/SUMMARY.md).
+- Подтвердить обязательный `ci-gate` в ruleset `main` и блокировку merge при ошибке. [Критерии приёмки CI](quick/20261206-ci-cd/SUMMARY.md).
 - Проверить на Timeweb сохранение заметки, облачную БД и резервное копирование. Сверить `AUTH_TRUSTED_IP_HEADER` с актуальной настройкой прокси. [Инструкция и приёмка](../docs/deployment.md#проверка-после-деплоя).
 - После выпуска проверить возврат к приглашению через реальный Яндекс ID в браузере телефона и компьютера. [Контекст фазы 3](phases/03-priglashenie-partnera-i-obschie-zametki/03-CONTEXT.md).
 - Проверить озвучивание уведомлений TalkBack и завершить просмотр рабочих дизайн-рекомендаций. [Приёмка фазы 2](phases/02-akkaunt-i-pervaya-lichnaya-zametka/02-UAT.md) · [Дизайн](../design.md).
@@ -62,6 +62,6 @@ Progress: 50% (3 из 6 фаз)
 
 ## Session Continuity
 
-Last session: 2026-12-20
-Stopped at: Локальная приёмка фазы 3 пройдена. Следующая фаза требует отдельного поручения.
+Last session: 2026-12-21
+Stopped at: Фаза 3 завершена и вошла в main. Следующая фаза требует отдельного поручения.
 Resume file: .planning/phases/03-priglashenie-partnera-i-obschie-zametki/03-01-SUMMARY.md
