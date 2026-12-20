@@ -155,7 +155,7 @@ try {
       image,
       "sh",
       "-c",
-      "node scripts/migrate.mjs && exec node node_modules/next/dist/bin/next start --hostname 0.0.0.0 --port 3000",
+      "node scripts/migrate.mjs && HOSTNAME=0.0.0.0 PORT=3000 exec node server.js",
     ],
     { env: appEnv, timeout: 30_000 }
   )

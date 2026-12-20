@@ -115,9 +115,9 @@ pnpm test:e2e:production flows --fail-on-flaky-tests
 
 Runner принимает только существующий локальный ID вида `sha256:...`. Он создаёт отдельную Docker-сеть, PostgreSQL и контейнер приложения из указанного образа, ждёт `/api/health`, запускает Playwright и удаляет свои контейнеры/сеть при завершении. БД доступна fixture через случайный loopback-порт; приложение — на `127.0.0.1:3200`. Образ внутри runner не собирается и не скачивается, исходники в приложение не монтируются. Одновременно запускать эти команды или dev-контур на порту 3200 нельзя.
 
-В production-режиме Playwright не запускает `webServer` и `next dev`: запросы идут в production `next start` из образа. Общие тестовые origin и auth secret используются контейнером и fixture, поэтому сессия проверяется реальным Better Auth. Пользовательские сценарии и ограничения внешнего Yandex OAuth остаются прежними.
+В production-режиме Playwright не запускает `webServer` и `next dev`: запросы идут к standalone-серверу `node server.js` из образа. Общие тестовые origin и auth secret используются контейнером и fixture, поэтому сессия проверяется реальным Better Auth. Пользовательские сценарии и ограничения внешнего Yandex OAuth остаются прежними.
 
-Для локального HTTP origin runner явно заменяет команду старта контейнера на миграции из образа и `next start`. Штатный `pnpm start` сначала проверяет публичный HTTPS origin, который не подходит loopback-тесту. Сам deployment validator и Dockerfile не меняются. Этот прогон проверяет production bundle и миграции, а не публичный HTTPS/check-env или полный запуск инфраструктуры Timeweb.
+Для локального HTTP origin runner запускает миграции из образа и `node server.js`. Он пропускает проверку публичного HTTPS origin, поскольку тест использует loopback-адрес. Штатный `CMD` выполняет эту проверку перед миграциями. Полный запуск в Timeweb проверяется отдельно.
 
 ## GitHub Actions
 
