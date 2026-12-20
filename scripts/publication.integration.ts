@@ -233,7 +233,9 @@ try {
     (await updateNote(bob, sharedId, { title: "Shared edit" })).status,
     200
   )
-  await pool.query("UPDATE pair SET partner_profile_id = NULL")
+  await pool.query(
+    "UPDATE pair SET partner_profile_id = (SELECT id FROM profile WHERE auth_user_id = 'migration-user')"
+  )
   assert.equal((await deleteNote(bob, sharedId)).status, 404)
   assert.ok(await getNote(alice.userId, sharedId))
   await pool.query(

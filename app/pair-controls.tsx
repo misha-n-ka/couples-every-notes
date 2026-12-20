@@ -1,14 +1,12 @@
 "use client"
 
-import { useRef, useState, type FormEvent } from "react"
+import { useRef, useState } from "react"
 
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 
 import type { PairStatus } from "@/lib/server/pair"
-
 import { getSessionIssue, showSessionError } from "./session-error"
 
 export type { PairStatus }
@@ -26,19 +24,18 @@ export function PairControls({
   onChange: () => void
   onMismatch: () => void
 }) {
-  const [email, setEmail] = useState("")
+  const [link, setLink] = useState("")
   const [busy, setBusy] = useState(false)
-  const [message, setMessage] = useState<{ ok: boolean; text: string }>()
+  const [message, setMessage] = useState("")
   const pending = useRef(false)
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
+  async function createLink() {
     if (pending.current) return
     pending.current = true
     setBusy(true)
-    setMessage(undefined)
+    setLink("")
+    setMessage("")
     const started = getGeneration()
-
     try {
       const response = await fetch("/api/pair/invite", {
         method: "POST",
@@ -46,48 +43,49 @@ export function PairControls({
           "Content-Type": "application/json",
           "X-Session-View": sessionView,
         },
-        body: JSON.stringify({ email }),
+        body: "{}",
         cache: "no-store",
       })
       if (getGeneration() !== started) return
-      const sessionIssue = getSessionIssue(response, sessionView)
-      if (sessionIssue === "invalid") {
+      const issue = getSessionIssue(response, sessionView)
+      if (issue === "invalid") {
         onMismatch()
         return
       }
-      if (sessionIssue === "unavailable") {
-        showSessionError(sessionIssue)
+      if (issue === "unavailable") {
+        showSessionError(issue)
         return
       }
-      const result: { code?: string } = await response.json()
+      if (response.status === 409) {
+        onChange()
+        return
+      }
+      const result: { link?: unknown } = await response.json()
       if (getGeneration() !== started) return
-
-      if (response.ok && response.headers.get("X-Session-View") === sessionView) {
-        setMessage({
-          ok: true,
-          text: "Запрос принят. Ссылка из письма действует 24 часа.",
-        })
-        onChange()
-      } else if (result.code === "PAIR_SELF_INVITE") {
-        setMessage({ ok: false, text: "Введите адрес партнёра." })
-      } else if (result.code === "PAIR_FULL") {
-        onChange()
-      } else {
-        setMessage({
-          ok: false,
-          text: "Не удалось подготовить приглашение. Проверьте адрес и попробуйте снова.",
-        })
+      if (
+        !response.ok ||
+        response.headers.get("X-Session-View") !== sessionView ||
+        typeof result.link !== "string"
+      ) {
+        throw new Error("Invitation link failed")
       }
+      setLink(result.link)
+      onChange()
     } catch {
-      if (getGeneration() === started) {
-        setMessage({
-          ok: false,
-          text: "Не удалось связаться с сервером. Проверьте, пришло ли приглашение, прежде чем отправлять его повторно.",
-        })
-      }
+      if (getGeneration() === started)
+        setMessage("Не удалось создать ссылку. Попробуйте снова.")
     } finally {
       pending.current = false
       setBusy(false)
+    }
+  }
+
+  async function copyLink() {
+    try {
+      await navigator.clipboard.writeText(link)
+      setMessage("Ссылка скопирована. Она действует 24 часа.")
+    } catch {
+      setMessage("Скопируйте ссылку из поля вручную. Она действует 24 часа.")
     }
   }
 
@@ -96,47 +94,46 @@ export function PairControls({
       <CardHeader>
         <CardTitle>Общее пространство</CardTitle>
       </CardHeader>
-      <CardContent>
-        {status.canInvite ? (
-          <form onSubmit={submit} className="grid max-w-md gap-4">
-            {status.pair && (
-              <p className="text-muted-foreground">
-                Пара подключится после принятия приглашения.
-              </p>
-            )}
-            <Field className="gap-2">
-              <FieldLabel htmlFor="pair-email">
-                Электронная почта партнёра
-              </FieldLabel>
-              <Input
-                id="pair-email"
-                type="email"
-                required
-                maxLength={254}
-                disabled={busy}
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-              />
-            </Field>
-            <Button type="submit" disabled={busy} className="w-fit">
-              {busy ? "Отправляем…" : "Пригласить партнёра"}
-            </Button>
-            {message && (
-              <p
-                role={message.ok ? "status" : "alert"}
-                className={
-                  message.ok ? "text-muted-foreground" : "text-destructive"
-                }
-              >
-                {message.text}
-              </p>
-            )}
-          </form>
+      <CardContent className="grid gap-4">
+        {status.pair ? (
+          <p>Общие заметки доступны обоим участникам.</p>
         ) : (
-          <p className="text-muted-foreground">
-            {status.pair?.hasPartner
-              ? "Партнёр подключён."
-              : "Чтобы подключиться к паре, примите приглашение владельца."}
+          <p>
+            Ссылка действует 24 часа. Отправьте её только партнёру. В пару
+            вступит тот, кто первым подтвердит приглашение.
+          </p>
+        )}
+        {!status.pair && status.hasInvitation && (
+          <p className="text-sm text-muted-foreground">
+            Новая ссылка отменит предыдущую.
+          </p>
+        )}
+        {!status.pair && (
+          <Button type="button" disabled={busy} onClick={createLink}>
+            {busy
+              ? "Создаём…"
+              : status.hasInvitation
+                ? "Создать новую ссылку"
+                : "Создать ссылку"}
+          </Button>
+        )}
+        {!status.pair && link && (
+          <div className="grid min-w-0 gap-2">
+            <Input
+              aria-label="Ссылка для приглашения"
+              readOnly
+              onFocus={(event) => event.currentTarget.select()}
+              value={link}
+              className="min-w-0"
+            />
+            <Button type="button" variant="outline" onClick={copyLink}>
+              Скопировать ссылку
+            </Button>
+          </div>
+        )}
+        {!status.pair && message && (
+          <p role="status" className="text-muted-foreground">
+            {message}
           </p>
         )}
       </CardContent>

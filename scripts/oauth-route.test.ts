@@ -208,3 +208,22 @@ test("sign-out revokes only the matching session", async () => {
   )
   assert.equal(state.revoked, true)
 })
+
+test("invitation sign-in only selects a fixed return path, without the invitation", async () => {
+  const response = await POST(
+    post("sign-in/social", {
+      returnTo: "pair",
+      token: "not-forwarded",
+      callbackURL: "https://elsewhere.invalid",
+    })
+  )
+  assert.equal(response.status, 200)
+  assert.deepEqual(await forwardedRequest().json(), {
+    provider: "yandex",
+    callbackURL: origin + "/pair/accept?resume=1",
+    errorCallbackURL: origin + "/pair/accept?resume=1&error=oauth",
+    disableRedirect: true,
+  })
+  await POST(post("sign-in/social", { returnTo: "https://elsewhere.invalid" }))
+  assert.equal((await forwardedRequest().json()).callbackURL, origin + "/")
+})

@@ -52,7 +52,7 @@ import {
 import { Field, FieldError, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
-import { toastTimeout, useToastManager } from "@/components/ui/toast"
+import { toastTimeout } from "@/components/ui/toast"
 import {
   noteLimits,
   validateNoteText,
@@ -331,6 +331,7 @@ function NoteWarningActions({ children }: { children: ReactNode }) {
 function AddNoteDialog({
   note,
   createShared,
+  canShare,
   defaultSecret,
   scheduleEnabled,
   session,
@@ -343,6 +344,7 @@ function AddNoteDialog({
 }: {
   note: PrivateNote | null
   createShared: boolean
+  canShare: boolean
   defaultSecret: boolean
   scheduleEnabled: boolean
   session: ReadSession
@@ -681,7 +683,7 @@ function AddNoteDialog({
               )
             })}
             <Field className="gap-2">
-              {!note && (
+              {!note && canShare && (
                 <>
                   <FieldLabel>Доступ</FieldLabel>
                   <div
@@ -990,6 +992,7 @@ function NotesView({
   focusNoteId,
   onNoteFocused,
   pairStatus,
+  pairPending,
   onPairChange,
   onSectionChange,
   retrying,
@@ -1011,12 +1014,12 @@ function NotesView({
   focusNoteId: string | null
   onNoteFocused: () => void
   pairStatus?: PairStatus
+  pairPending: boolean
   onPairChange: () => void
   onSectionChange: (section: Section) => void
   retrying: boolean
   onRetry: () => void
 }) {
-  const { add: addToast } = useToastManager()
   const heading = useRef<HTMLHeadingElement>(null)
   const cardTrigger = useRef<HTMLElement | null>(null)
   const focusCard = useRef<HTMLButtonElement>(null)
@@ -1108,6 +1111,9 @@ function NotesView({
           ))}
         </div>
       )}
+      {section === "shared" && !pairStatus && !pairPending && (
+        <Unavailable retrying={retrying} onRetry={onPairChange} />
+      )}
       {section === "shared" && pairStatus && (
         <PairControls
           status={pairStatus}
@@ -1163,21 +1169,13 @@ function NotesView({
                 notes.filter((note) => note.visibility === "shared"),
                 "Общих заметок пока нет"
               )}
-              {!pairStatus?.pair && (
-                <Button
-                  variant="link"
-                  className="justify-self-start"
-                  onClick={() =>
-                    addToast({
-                      id: "shared-space-in-development",
-                      type: "info",
-                      title: "Общее пространство пока в разработке",
-                    })
-                  }
-                >
-                  Открыть общее пространство
-                </Button>
-              )}
+              <Button
+                variant="link"
+                className="justify-self-start"
+                onClick={() => onSectionChange("shared")}
+              >
+                Открыть общее пространство
+              </Button>
             </section>
           </div>
           <UpcomingEvents
@@ -1468,6 +1466,7 @@ function PrivateNotes({
               focusNoteId={blocking ? null : focusNoteId}
               onNoteFocused={clearFocusNote}
               pairStatus={pairStatus}
+              pairPending={pair.pending}
               onPairChange={() => setPairRevision((value) => value + 1)}
               onSectionChange={changeSection}
               retrying={retrying}
@@ -1480,6 +1479,7 @@ function PrivateNotes({
         <AddNoteDialog
           note={draft.note}
           createShared={section === "shared"}
+          canShare={!!pairStatus?.pair}
           defaultSecret={section === "secret"}
           scheduleEnabled={draft.schedule}
           session={session}

@@ -1,6 +1,6 @@
 "use client"
 
-import { useRef, useState, useSyncExternalStore } from "react"
+import { useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { Moon, Sun } from "lucide-react"
 import { useTheme } from "next-themes"
 
@@ -38,7 +38,20 @@ export function ThemeToggle() {
   )
 }
 
-export function YandexSignIn({ sessionView }: { sessionView?: string }) {
+function clearPendingInvitation() {
+  try {
+    sessionStorage.removeItem("pair-invitation")
+  } catch {
+    // Ordinary sign-in is still available when tab storage is blocked.
+    return
+  }
+}
+
+type SignInProps =
+  | { sessionView?: string; invitationToken?: never }
+  | { invitationToken: string; sessionView?: never }
+
+export function YandexSignIn({ sessionView, invitationToken }: SignInProps) {
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
   const pending = useRef(false)
@@ -57,7 +70,7 @@ export function YandexSignIn({ sessionView }: { sessionView?: string }) {
             "Content-Type": "application/json",
             ...(sessionView ? { "X-Session-View": sessionView } : {}),
           },
-          body: "{}",
+          body: invitationToken ? JSON.stringify({ returnTo: "pair" }) : "{}",
           cache: "no-store",
         }
       )
@@ -70,6 +83,13 @@ export function YandexSignIn({ sessionView }: { sessionView?: string }) {
         destination.pathname !== "/authorize"
       ) {
         throw new Error("OAUTH_UNAVAILABLE")
+      }
+      // Only this tab needs the invitation. Never include it in the OAuth request.
+      if (invitationToken) {
+        sessionStorage.setItem("pair-invitation", invitationToken)
+      } else {
+        // A fresh sign-in must not resume an abandoned invitation.
+        clearPendingInvitation()
       }
       notifySessionChange()
       window.location.assign(destination.href)
@@ -109,6 +129,19 @@ export function YandexSignIn({ sessionView }: { sessionView?: string }) {
 }
 
 export function AccountPanel({ initialMessage }: { initialMessage?: string }) {
+  useEffect(() => {
+    // Better Auth may fail before it can read the invitation's errorCallbackURL.
+    if (new URLSearchParams(location.search).get("error") !== "oauth") return
+    try {
+      if (sessionStorage.getItem("pair-invitation")) {
+        location.replace("/pair/accept?resume=1&error=oauth")
+      }
+    } catch {
+      // Keep the standard login error if tab storage is unavailable.
+      return
+    }
+  }, [])
+
   return (
     <main className="phase-two-controls mx-auto flex min-h-dvh max-w-7xl flex-col px-6 py-5 sm:px-10 lg:px-16 lg:py-8">
       <header className="flex items-center justify-between">

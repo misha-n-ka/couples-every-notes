@@ -7,8 +7,8 @@ const production = process.env.PLAYWRIGHT_PRODUCTION === "1"
 
 export default defineConfig({
   testDir: "./tests/e2e",
-  testMatch: flows ? "notes-flows.spec.ts" : undefined,
-  testIgnore: flows ? [] : ["**/notes-flows.spec.ts"],
+  testMatch: flows ? "**/*-flows.spec.ts" : undefined,
+  testIgnore: flows ? [] : ["**/*-flows.spec.ts"],
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
   workers: flows || process.env.CI ? 1 : undefined,
@@ -36,10 +36,6 @@ export default defineConfig({
           BETTER_AUTH_SECRET: authSecret,
           YANDEX_CLIENT_ID: "playwright-test-only",
           YANDEX_CLIENT_SECRET: "playwright-test-only",
-          PAIR_OWNER_EMAIL: "",
-          SMTP_HOST: "",
-          SMTP_USER: "",
-          SMTP_PASSWORD: "",
           PHASE2_TEST: "0",
         },
       },
