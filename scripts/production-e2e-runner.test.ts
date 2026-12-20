@@ -124,6 +124,9 @@ test("application startup failure does not fall back to a dev server", () => {
   )
   assert.ok(app)
   assert.ok(app.includes(image))
-  assert.match(app.at(-1) ?? "", /next start/)
+  assert.equal(
+    app.at(-1),
+    "node scripts/migrate.mjs && HOSTNAME=0.0.0.0 PORT=3000 exec node server.js"
+  )
   assertOwnCleanup(calls)
 })

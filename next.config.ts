@@ -1,6 +1,7 @@
 import type { NextConfig } from "next"
 
 const nextConfig: NextConfig = {
+  output: process.env.DOCKER_STANDALONE === "1" ? "standalone" : undefined,
   poweredByHeader: false,
   distDir:
     process.env.PLAYWRIGHT_TEST === "1"
