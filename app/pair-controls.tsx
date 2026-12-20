@@ -13,12 +13,16 @@ export type { PairStatus }
 
 export function PairControls({
   status,
+  checking,
+  onCheck,
   sessionView,
   getGeneration,
   onChange,
   onMismatch,
 }: {
   status: PairStatus
+  checking: boolean
+  onCheck: () => void
   sessionView: string
   getGeneration: () => number
   onChange: () => void
@@ -105,13 +109,32 @@ export function PairControls({
             </p>
           )}
           {!status.pair && status.hasInvitation && (
-            <p className="text-sm text-muted-foreground">
-              Новая ссылка отменит предыдущую.
-            </p>
+            <>
+              <p role="status">
+                Ждём подтверждения. Партнёру нужно войти через Яндекс и нажать
+                «Создать пространство».
+              </p>
+              <Button
+                type="button"
+                variant="outline"
+                className="justify-self-start"
+                disabled={checking || busy}
+                onClick={onCheck}
+              >
+                {checking ? "Проверяем…" : "Проверить статус"}
+              </Button>
+              <p className="text-sm text-muted-foreground">
+                Новая ссылка отменит предыдущую.
+              </p>
+            </>
           )}
         </div>
         {!status.pair && (
-          <Button type="button" disabled={busy} onClick={createLink}>
+          <Button
+            type="button"
+            disabled={busy || checking}
+            onClick={createLink}
+          >
             {busy
               ? "Создаём…"
               : status.hasInvitation
@@ -119,7 +142,7 @@ export function PairControls({
                 : "Создать ссылку"}
           </Button>
         )}
-        {!status.pair && link && (
+        {!status.pair && status.hasInvitation && link && (
           <div className="col-span-full grid min-w-0 gap-2 md:grid-cols-subgrid">
             <Input
               aria-label="Ссылка для приглашения"
@@ -133,7 +156,7 @@ export function PairControls({
             </Button>
           </div>
         )}
-        {!status.pair && message && (
+        {!status.pair && message && (!link || status.hasInvitation) && (
           <p role="status" className="col-span-full text-muted-foreground">
             {message}
           </p>

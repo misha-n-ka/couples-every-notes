@@ -47,7 +47,7 @@ export async function POST(
       const result = await createPairInvitation(identity)
       if (result.status !== 200) return error(result.status, result.code)
       const link = new URL("/pair/accept", authOrigin)
-      link.hash = new URLSearchParams({ token: result.token }).toString()
+      link.hash = "/" + result.token
       return Response.json({ link: link.href }, { headers })
     }
 

@@ -14,9 +14,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import { Input } from "@/components/ui/input"
+import { invitationToken, pastedInvitationToken } from "@/lib/invitation-link"
 
 type Invitation =
   | { state: "loading" }
+  | { state: "own" }
+  | { state: "incomplete"; message: string }
   | { state: "login"; token: string; failed: boolean }
   | { state: "error"; message: string; retry?: string }
   | {
@@ -41,13 +45,17 @@ function request(action: "preview" | "accept", token: string, view: string) {
 }
 
 async function failure(response: Response, token: string): Promise<Invitation> {
-  if (response.status === 404) return { state: "error", message: expired }
-  if (
-    response.status === 409 &&
-    (await response.json()).code === "ALREADY_PAIRED"
-  )
-    return { state: "error", message: "У вас уже есть общее пространство." }
-  if (response.status === 401 || response.status === 409)
+  if (response.status === 404 || response.status === 409) {
+    const { code }: { code: string } = await response.json()
+    if (code === "INVITE_UNAVAILABLE")
+      return { state: "error", message: expired }
+    if (code === "OWN_INVITATION") return { state: "own" }
+    if (code === "ALREADY_PAIRED")
+      return { state: "error", message: "У вас уже есть общее пространство." }
+    if (code === "SESSION_CHANGED")
+      return { state: "error", message: changed, retry: token }
+  }
+  if (response.status === 401)
     return { state: "error", message: changed, retry: token }
   return {
     state: "error",
@@ -84,26 +92,34 @@ async function preview(token: string, failed = false): Promise<Invitation> {
 
 async function openInvitation(): Promise<Invitation> {
   const params = new URLSearchParams(window.location.search)
-  const hash = new URLSearchParams(window.location.hash.slice(1))
+  const hash = window.location.hash
+  const backFromLogin = window.history.state?.pairLogin === true && !hash
   window.history.replaceState(null, "", "/pair/accept")
-  let token = hash.size === 1 ? hash.get("token") : null
-  if (params.get("resume") === "1" && !hash.size) {
+  const resume = backFromLogin || (params.get("resume") === "1" && !hash)
+  let token = invitationToken(hash)
+  if (resume) {
     try {
       token = sessionStorage.getItem("pair-invitation")
       sessionStorage.removeItem("pair-invitation")
     } catch {
-      return { state: "error", message: "Откройте исходную ссылку ещё раз." }
+      token = null
     }
   }
   if (!token || !/^[a-f\d]{64}$/u.test(token))
-    return { state: "error", message: expired }
-  return preview(token, params.get("error") === "oauth")
+    return {
+      state: "incomplete",
+      message: resume
+        ? "После входа не удалось восстановить приглашение."
+        : "Ссылка открылась не полностью.",
+    }
+  return preview(token, backFromLogin || params.get("error") === "oauth")
 }
 
 export default function AcceptPairInvitationPage() {
   const [invite, setInvite] = useState<Invitation>({ state: "loading" })
   const [busy, setBusy] = useState(false)
   const pending = useRef(false)
+  const linkInput = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     let active = true
@@ -111,7 +127,12 @@ export default function AcceptPairInvitationPage() {
     function reopen() {
       if (location.hash) location.reload()
     }
+    function restore(event: PageTransitionEvent) {
+      // Safari can restore the disabled sign-in button from its back/forward cache.
+      if (event.persisted && history.state?.pairLogin) location.reload()
+    }
     window.addEventListener("hashchange", reopen)
+    window.addEventListener("pageshow", restore)
     queueMicrotask(async () => {
       if (!active) return
       const result = await openInvitation()
@@ -119,9 +140,26 @@ export default function AcceptPairInvitationPage() {
     })
     return () => {
       window.removeEventListener("hashchange", reopen)
+      window.removeEventListener("pageshow", restore)
       active = false
     }
   }, [])
+
+  async function recoverInvitation() {
+    const token = pastedInvitationToken(
+      linkInput.current?.value ?? "",
+      window.location.origin
+    )
+    if (!token) {
+      setInvite({
+        state: "incomplete",
+        message: "Не удалось распознать ссылку на приглашение.",
+      })
+      return
+    }
+    setInvite({ state: "loading" })
+    setInvite(await preview(token))
+  }
 
   async function accept() {
     if (invite.state !== "confirm" || pending.current) return
@@ -206,16 +244,49 @@ export default function AcceptPairInvitationPage() {
             {invite.state === "loading" && (
               <p role="status">Проверяем приглашение…</p>
             )}
+            {invite.state === "own" && (
+              <p role="status">
+                Вы открыли свою ссылку. Принять приглашение может только другой
+                человек. Ссылка по-прежнему действует для партнёра.
+              </p>
+            )}
+            {invite.state === "incomplete" && (
+              <form
+                className="grid gap-3"
+                onSubmit={(event) => {
+                  event.preventDefault()
+                  void recoverInvitation()
+                }}
+              >
+                <p role="alert">{invite.message}</p>
+                <label htmlFor="invitation-link">
+                  Скопируйте всю ссылку из сообщения, включая часть после #, и
+                  вставьте её сюда.
+                </label>
+                <Input
+                  id="invitation-link"
+                  ref={linkInput}
+                  type="url"
+                  autoComplete="off"
+                  required
+                />
+                <Button type="submit">Проверить приглашение</Button>
+              </form>
+            )}
             {invite.state === "login" && (
               <>
                 {invite.failed && (
                   <p role="alert">Вход не завершён. Попробуйте снова.</p>
                 )}
                 <p>
-                  Войдите через Яндекс. После входа вы сможете принять
-                  приглашение или отказаться.
+                  Войдите через Яндекс в этой вкладке. После входа проверьте
+                  имена и нажмите «Создать пространство».
                 </p>
                 <YandexSignIn invitationToken={invite.token} />
+                <p className="text-sm text-muted-foreground">
+                  Если перейти на главную, приглашение останется без ответа. Вы
+                  сможете открыть ссылку снова.
+                </p>
               </>
             )}
             {invite.state === "error" && (

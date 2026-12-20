@@ -211,27 +211,32 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [email]
-              properties:
-                email: { type: string, format: email, maxLength: 254 }
       responses:
-        "200": { $ref: "#/components/responses/Ok", description: Приглашение создано, отправка письма запланирована }
-        "400": { $ref: "#/components/responses/BadRequest", description: INVALID_INPUT или PAIR_SELF_INVITE }
+        "200":
+          description: Одноразовая ссылка на 24 часа. Код приглашения находится во фрагменте URL.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [link]
+                properties:
+                  link: { type: string, format: uri }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden", description: INVALID_ORIGIN или PAIR_ACCESS_DENIED }
-        "409": { $ref: "#/components/responses/Conflict", description: SESSION_CHANGED или PAIR_FULL }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict", description: SESSION_CHANGED или ALREADY_PAIRED }
         "413": { $ref: "#/components/responses/PayloadTooLarge" }
         "415": { $ref: "#/components/responses/UnsupportedMediaType" }
-        "422": { $ref: "#/components/responses/ValidationFailed", description: INVALID_INPUT или INVALID_EMAIL }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
         "503": { $ref: "#/components/responses/Unavailable" }
-  /api/pair/accept:
+  /api/pair/preview:
     post:
-      operationId: acceptInvitation
+      operationId: previewInvitation
       tags: [Pair]
-      summary: Принять приглашение
+      summary: Проверить приглашение без вступления в пару
       parameters:
         - $ref: "#/components/parameters/SessionView"
-      requestBody:
+      requestBody: &invitationBody
         required: true
         description: Максимальный размер JSON-тела 1 КиБ.
         content:
@@ -243,12 +248,40 @@ paths:
               properties:
                 token: { type: string, pattern: "^[a-f0-9]{64}$" }
       responses:
+        "200":
+          description: Имена для подтверждения приглашения
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [inviterName, recipientName]
+                properties:
+                  inviterName: { type: string }
+                  recipientName: { type: string }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound", description: INVITE_UNAVAILABLE }
+        "409": { $ref: "#/components/responses/Conflict", description: "OWN_INVITATION для автора действующей ссылки, ALREADY_PAIRED или SESSION_CHANGED" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/pair/accept:
+    post:
+      operationId: acceptInvitation
+      tags: [Pair]
+      summary: Принять приглашение
+      parameters:
+        - $ref: "#/components/parameters/SessionView"
+      requestBody: *invitationBody
+      responses:
         "200": { $ref: "#/components/responses/Ok" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound", description: INVITE_UNAVAILABLE }
-        "409": { $ref: "#/components/responses/Conflict", description: SESSION_CHANGED }
+        "409": { $ref: "#/components/responses/Conflict", description: SESSION_CHANGED или ALREADY_PAIRED }
         "413": { $ref: "#/components/responses/PayloadTooLarge" }
         "415": { $ref: "#/components/responses/UnsupportedMediaType" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
