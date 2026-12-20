@@ -30,6 +30,7 @@ export function PairControls({
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<{ ok: boolean; text: string }>()
   const pending = useRef(false)
+  const confirming = status.needsOwnerConfirmation
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -40,13 +41,14 @@ export function PairControls({
     const started = getGeneration()
 
     try {
-      const response = await fetch("/api/pair/invite", {
+      const action = confirming ? "request-owner" : "invite"
+      const response = await fetch(`/api/pair/${action}`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           "X-Session-View": sessionView,
         },
-        body: JSON.stringify({ email }),
+        body: JSON.stringify(confirming ? {} : { email }),
         cache: "no-store",
       })
       if (getGeneration() !== started) return
@@ -62,12 +64,19 @@ export function PairControls({
       const result: { code?: string } = await response.json()
       if (getGeneration() !== started) return
 
-      if (response.ok && response.headers.get("X-Session-View") === sessionView) {
+      if (
+        response.ok &&
+        response.headers.get("X-Session-View") === sessionView
+      ) {
         setMessage({
           ok: true,
-          text: "Запрос принят. Ссылка из письма действует 24 часа.",
+          text: confirming
+            ? "Откройте письмо на своей почте и подтвердите адрес в течение 24 часов."
+            : "Запрос принят. Ссылка из письма действует 24 часа.",
         })
         onChange()
+      } else if (response.status === 429) {
+        setMessage({ ok: false, text: "Повторите отправку через минуту." })
       } else if (result.code === "PAIR_SELF_INVITE") {
         setMessage({ ok: false, text: "Введите адрес партнёра." })
       } else if (result.code === "PAIR_FULL") {
@@ -75,14 +84,16 @@ export function PairControls({
       } else {
         setMessage({
           ok: false,
-          text: "Не удалось подготовить приглашение. Проверьте адрес и попробуйте снова.",
+          text: confirming
+            ? "Не удалось запросить подтверждение. Попробуйте ещё раз."
+            : "Не удалось подготовить приглашение. Проверьте адрес и попробуйте снова.",
         })
       }
     } catch {
       if (getGeneration() === started) {
         setMessage({
           ok: false,
-          text: "Не удалось связаться с сервером. Проверьте, пришло ли приглашение, прежде чем отправлять его повторно.",
+          text: "Не удалось связаться с сервером. Проверьте почту перед повторной отправкой.",
         })
       }
     } finally {
@@ -97,29 +108,41 @@ export function PairControls({
         <CardTitle>Общее пространство</CardTitle>
       </CardHeader>
       <CardContent>
-        {status.canInvite ? (
+        {confirming || status.canInvite ? (
           <form onSubmit={submit} className="grid max-w-md gap-4">
-            {status.pair && (
+            {confirming ? (
               <p className="text-muted-foreground">
-                Пара подключится после принятия приглашения.
+                Чтобы пригласить партнёра, подтвердите свою почту по ссылке из
+                письма.
               </p>
+            ) : (
+              <>
+                <p className="text-muted-foreground">
+                  В пространстве два места. Новое приглашение отменит предыдущую
+                  ссылку.
+                </p>
+                <Field className="gap-2">
+                  <FieldLabel htmlFor="pair-email">
+                    Электронная почта партнёра
+                  </FieldLabel>
+                  <Input
+                    id="pair-email"
+                    type="email"
+                    required
+                    maxLength={254}
+                    disabled={busy}
+                    value={email}
+                    onChange={(event) => setEmail(event.target.value)}
+                  />
+                </Field>
+              </>
             )}
-            <Field className="gap-2">
-              <FieldLabel htmlFor="pair-email">
-                Электронная почта партнёра
-              </FieldLabel>
-              <Input
-                id="pair-email"
-                type="email"
-                required
-                maxLength={254}
-                disabled={busy}
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-              />
-            </Field>
             <Button type="submit" disabled={busy} className="w-fit">
-              {busy ? "Отправляем…" : "Пригласить партнёра"}
+              {busy
+                ? "Отправляем…"
+                : confirming
+                  ? "Получить письмо"
+                  : "Пригласить партнёра"}
             </Button>
             {message && (
               <p

@@ -3,7 +3,8 @@ import { randomBytes, randomUUID } from "node:crypto"
 import { setTimeout } from "node:timers/promises"
 import { promisify } from "node:util"
 
-import { authSecret, baseURL } from "./settings.mjs"
+import { authSecret, baseURL, pairOwnerEmail } from "./settings.mjs"
+import { startMailpit } from "./mailpit.mjs"
 
 const exec = promisify(execFile)
 const runId = randomUUID()
@@ -13,6 +14,7 @@ const application = `couples-e2e-app-${runId}`
 const password = randomBytes(24).toString("hex")
 const image = process.env.PLAYWRIGHT_IMAGE
 const suite = process.argv[2]
+const mailbox = suite === "flows" ? `couples-e2e-mail-${runId}` : null
 let child
 let interrupted = false
 let stage = "E2E_INPUT_INVALID"
@@ -125,6 +127,7 @@ try {
     ...process.env,
     DATABASE_URL: containerDatabaseURL,
     BETTER_AUTH_URL: baseURL,
+    PAIR_OWNER_EMAIL: pairOwnerEmail,
     BETTER_AUTH_SECRET: authSecret,
     YANDEX_CLIENT_ID: "playwright-test-only",
     YANDEX_CLIENT_SECRET: "playwright-test-only",
@@ -142,10 +145,26 @@ try {
       network,
       "--publish",
       "127.0.0.1:3200:3000",
+      ...(mailbox
+        ? [
+            "--publish",
+            "127.0.0.1::8025",
+            "--env",
+            "SMTP_MODE=mailpit",
+            "--env",
+            "SMTP_HOST=127.0.0.1",
+            "--env",
+            "SMTP_PORT=1025",
+            "--env",
+            "SMTP_FROM=notes@example.invalid",
+          ]
+        : []),
       "--env",
       "DATABASE_URL",
       "--env",
       "BETTER_AUTH_URL",
+      "--env",
+      "PAIR_OWNER_EMAIL",
       "--env",
       "BETTER_AUTH_SECRET",
       "--env",
@@ -160,6 +179,8 @@ try {
     { env: appEnv, timeout: 30_000 }
   )
 
+  stage = "E2E_MAIL_START_FAILED"
+  const mailEnv = mailbox ? await startMailpit(mailbox, application) : {}
   stage = "E2E_APP_NOT_READY"
   let appReady = false
   for (let attempt = 0; attempt < 120 && !interrupted; attempt += 1) {
@@ -197,6 +218,7 @@ try {
       stdio: "inherit",
       env: {
         ...process.env,
+        ...mailEnv,
         PLAYWRIGHT_PRODUCTION: "1",
         PLAYWRIGHT_FLOWS: suite === "flows" ? "1" : "0",
         PLAYWRIGHT_FLOW_DATABASE_URL: hostDatabaseURL,
@@ -211,6 +233,7 @@ try {
   console.error(interrupted ? "E2E_INTERRUPTED" : stage)
   process.exitCode = 1
 } finally {
+  if (mailbox) await remove("container", mailbox)
   await remove("container", application)
   await remove("container", database)
   await remove("network", network)

@@ -12,6 +12,7 @@ const reopenInvitation = "Откройте исходную ссылку из п
 
 export default function AcceptPairInvitationPage() {
   const [token, setToken] = useState<string | null>()
+  const [owner, setOwner] = useState(false)
   const [accepted, setAccepted] = useState(false)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState("")
@@ -21,9 +22,10 @@ export default function AcceptPairInvitationPage() {
     let active = true
     queueMicrotask(() => {
       if (!active) return
-      const value = new URLSearchParams(window.location.hash.slice(1)).get(
-        "token"
-      )
+      const params = new URLSearchParams(window.location.hash.slice(1))
+      const value =
+        params.size === 1 ? (params.get("owner") ?? params.get("token")) : null
+      setOwner(params.has("owner"))
       window.history.replaceState(null, "", "/pair/accept")
       setToken(value && /^[a-f\d]{64}$/u.test(value) ? value : null)
     })
@@ -50,12 +52,13 @@ export default function AcceptPairInvitationPage() {
       if (!identity.signedIn || !identity.sessionView) {
         showSessionError(
           "invalid",
-          "Войдите с подтверждённым адресом, на который пришло приглашение."
+          "Войдите с адресом, на который пришло письмо."
         )
         return
       }
 
-      const response = await fetch("/api/pair/accept", {
+      const action = owner ? "confirm-owner" : "accept"
+      const response = await fetch(`/api/pair/${action}`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -74,9 +77,15 @@ export default function AcceptPairInvitationPage() {
         setAccepted(true)
         setToken(null)
         notifySessionChange()
-      } else if (response.status === 404) {
+      } else if (
+        response.status === 404 ||
+        response.status === 409 ||
+        response.status === 403
+      ) {
         setMessage(
-          "Приглашение недоступно для этого аккаунта. Проверьте адрес входа или попросите новое приглашение."
+          owner
+            ? "Ссылка недоступна. Проверьте аккаунт или запросите новое письмо в разделе «Общее»."
+            : "Приглашение недоступно для этого аккаунта. Проверьте адрес входа или попросите новое приглашение."
         )
       } else {
         throw new Error("Invitation acceptance failed")
@@ -93,20 +102,31 @@ export default function AcceptPairInvitationPage() {
     <main className="phase-two-controls grid min-h-dvh place-items-center p-4">
       <Card className="w-full max-w-md">
         <CardHeader>
-          <CardTitle>Приглашение в пару</CardTitle>
+          <CardTitle>
+            {owner ? "Подтверждение почты" : "Приглашение в пару"}
+          </CardTitle>
         </CardHeader>
         <CardContent className="grid gap-4">
           {accepted ? (
             <>
-              <p role="status">Вы подключились к общему пространству.</p>
-              <Link href="/" prefetch={false} className={buttonVariants()}>
-                Перейти на Главную
+              <p role="status">
+                {owner
+                  ? "Адрес подтверждён. Теперь можно пригласить партнёра."
+                  : "Вы подключились к общему пространству."}
+              </p>
+              <Link
+                href="/?section=shared"
+                prefetch={false}
+                className={buttonVariants()}
+              >
+                Открыть общее пространство
               </Link>
             </>
           ) : token ? (
             <>
               <p>
-                Войдите под адресом из приглашения и вернитесь на эту страницу.
+                Войдите через Яндекс с адресом, на который пришло письмо, и
+                вернитесь на эту страницу.
               </p>
               {message && (
                 <p role="alert" className="text-destructive">
@@ -114,7 +134,11 @@ export default function AcceptPairInvitationPage() {
                 </p>
               )}
               <Button type="button" disabled={busy} onClick={accept}>
-                {busy ? "Подключаем…" : "Принять приглашение"}
+                {busy
+                  ? "Проверяем…"
+                  : owner
+                    ? "Подтвердить адрес"
+                    : "Принять приглашение"}
               </Button>
               <Link
                 href="/"
@@ -130,7 +154,7 @@ export default function AcceptPairInvitationPage() {
             <p role="status">
               {token === undefined
                 ? "Загружаем приглашение…"
-                : "Откройте ссылку приглашения из письма."}
+                : "Откройте ссылку из письма."}
             </p>
           )}
         </CardContent>

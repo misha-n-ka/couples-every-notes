@@ -5,7 +5,12 @@ import {
   readJsonBody,
   scheduleAccountMail,
 } from "@/lib/server/auth"
-import { acceptPairInvitation, createPairInvitation } from "@/lib/server/pair"
+import {
+  acceptPairInvitation,
+  confirmPairOwner,
+  createPairInvitation,
+  requestOwnerConfirmation,
+} from "@/lib/server/pair"
 
 export const runtime = "nodejs"
 
@@ -15,7 +20,9 @@ export async function POST(
 ) {
   const headers = privateHeaders()
   const { action } = await params
-  if (action !== "invite" && action !== "accept") {
+  if (
+    !["invite", "accept", "request-owner", "confirm-owner"].includes(action)
+  ) {
     return Response.json({ code: "NOT_FOUND" }, { status: 404, headers })
   }
   if (request.headers.get("Origin") !== authOrigin) {
@@ -38,22 +45,35 @@ export async function POST(
   }
 
   const payload = parsed.value as Record<string, unknown>
-  const value = action === "invite" ? payload.email : payload.token
-  if (typeof value !== "string" || Object.keys(payload).length !== 1) {
+  const ownerRequest = action === "request-owner"
+  const value = ownerRequest
+    ? ""
+    : action === "invite"
+      ? payload.email
+      : payload.token
+  if (
+    typeof value !== "string" ||
+    Object.keys(payload).length !== (ownerRequest ? 0 : 1)
+  ) {
     return Response.json({ code: "INVALID_INPUT" }, { status: 422, headers })
   }
 
-  const email = value.trim().toLowerCase()
+  const email = action === "invite" ? value.trim().toLowerCase() : ""
   if (
     action === "invite" &&
     (email.length > 254 ||
       !email.isWellFormed() ||
       email.includes("\0") ||
-      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(email))
+      !/^[^\s@,;:<>()[\]"\\]+@[^\s@,;:<>()[\]"\\]+\.[^\s@,;:<>()[\]"\\]+$/u.test(
+        email
+      ))
   ) {
     return Response.json({ code: "INVALID_EMAIL" }, { status: 422, headers })
   }
-  if (action === "accept" && !/^[a-f\d]{64}$/u.test(value)) {
+  if (
+    (action === "accept" || action === "confirm-owner") &&
+    !/^[a-f\d]{64}$/u.test(value)
+  ) {
     return Response.json(
       { code: "INVITE_UNAVAILABLE" },
       { status: 404, headers }
@@ -73,8 +93,28 @@ export async function POST(
       )
     }
 
-    if (action === "accept") {
-      const result = await acceptPairInvitation(identity, value)
+    if (action === "request-owner") {
+      const result = await requestOwnerConfirmation(identity)
+      if (result.status !== 200)
+        return Response.json(
+          { code: result.code },
+          { status: result.status, headers }
+        )
+      const link = new URL("/pair/accept", authOrigin)
+      link.hash = `owner=${result.token}`
+      scheduleAccountMail(
+        result.email,
+        "Подтверждение владельца Couples Dashboard",
+        `Подтвердите адрес владельца. Ссылка действует 24 часа.\n\n${link.href}`
+      )
+      return Response.json({ ok: true }, { headers })
+    }
+
+    if (action === "confirm-owner" || action === "accept") {
+      const result =
+        action === "confirm-owner"
+          ? await confirmPairOwner(identity, value)
+          : await acceptPairInvitation(identity, value)
       if (result.status !== 200) {
         return Response.json(
           { code: result.code },

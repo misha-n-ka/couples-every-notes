@@ -1,4 +1,8 @@
-export { baseURL, authSecret } from "../../scripts/e2e/settings.mjs"
+export {
+  baseURL,
+  authSecret,
+  pairOwnerEmail,
+} from "../../scripts/e2e/settings.mjs"
 
 export function flowDatabaseURL(): string {
   const value = process.env.PLAYWRIGHT_FLOW_DATABASE_URL

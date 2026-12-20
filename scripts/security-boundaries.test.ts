@@ -218,7 +218,7 @@ const routeHooks = registerHooks({
         export const getVerifiedSession = async () => ({ identity: state.identity })
         export const privateHeaders = () => new Headers({ 'Cache-Control': 'private, no-store' })
         export const readJsonBody = globalThis.securityReadJsonBody
-        export const scheduleAccountMail = () => { state.calls.push('mail') }
+        export const scheduleAccountMail = (to, subject, text) => { state.calls.push(to, text.split('\\n').at(-1)) }
         export const db = { select: () => { throw Error('synthetic-secret-database-error') }, transaction: () => { throw Error('synthetic-secret-database-error') } }
       `,
       }
@@ -243,7 +243,9 @@ const routeHooks = registerHooks({
         source: `
         const state = globalThis.securityBoundaryTest
         export const getPairStatus = async () => { state.calls.push('pair'); throw Error('synthetic-secret-database-error') }
-        export const createPairInvitation = async () => { state.calls.push('invite'); throw Error('synthetic-secret-database-error') }
+        export const requestOwnerConfirmation = async () => { state.calls.push('request-owner'); return { status: 200, email: 'owner@example.invalid', token: 'a'.repeat(64) } }
+        export const confirmPairOwner = async () => { state.calls.push('confirm-owner'); return { status: 200 } }
+        export const createPairInvitation = async () => { state.calls.push('invite'); return { status: 200, token: 'b'.repeat(64) } }
         export const acceptPairInvitation = async () => { state.calls.push('accept'); throw Error('synthetic-secret-database-error') }
       `,
       }
@@ -405,6 +407,13 @@ test("pair endpoints reject unexpected fields and malformed invitation tokens", 
     request("/api/pair/accept", "POST", { token: "../../bad" }),
     { params: Promise.resolve({ action: "accept" }) }
   )
+  const multiple = await pairAction.POST(
+    request("/api/pair/invite", "POST", {
+      email: "alias,recipient@example.org",
+    }),
+    inviteParams
+  )
+  assert.equal(multiple.status, 422)
   assert.equal(extra.status, 422)
   assert.equal(badToken.status, 404)
   assert.deepEqual(state.calls, [])
@@ -425,4 +434,54 @@ test("backend errors do not expose database details", async () => {
       /synthetic-secret-database-error/
     )
   }
+})
+
+test("pair mail links target one address and keep the proof in the fragment", async () => {
+  for (const [action, body, address, key, letter] of [
+    ["request-owner", {}, "owner@example.invalid", "owner", "a"],
+    [
+      "invite",
+      { email: "Partner@Example.invalid" },
+      "partner@example.invalid",
+      "token",
+      "b",
+    ],
+  ] as const) {
+    state.calls = []
+    const response = await pairAction.POST(
+      request(`/api/pair/${action}`, "POST", body),
+      { params: Promise.resolve({ action }) }
+    )
+    assert.deepEqual(await response.json(), { ok: true })
+    assert.deepEqual(state.calls, [
+      action,
+      address,
+      `${origin}/pair/accept#${key}=${letter.repeat(64)}`,
+    ])
+  }
+})
+
+test("owner actions require the current session, expected origin and exact payload", async () => {
+  for (const [action, body] of [
+    ["request-owner", {}],
+    ["confirm-owner", { token: "a".repeat(64) }],
+  ] as const) {
+    const post = (data: unknown, headers: Record<string, string> = {}) =>
+      pairAction.POST(request(`/api/pair/${action}`, "POST", data, headers), {
+        params: Promise.resolve({ action }),
+      })
+    state.identity = identity
+    assert.equal(
+      (await post({ ...body, email: "other@example.invalid" })).status,
+      422
+    )
+    assert.equal(
+      (await post(body, { origin: "https://elsewhere.invalid" })).status,
+      403
+    )
+    assert.equal((await post(body, { "X-Session-View": "wrong" })).status, 409)
+    state.identity = null
+    assert.equal((await post(body)).status, 401)
+  }
+  assert.deepEqual(state.calls, [])
 })

@@ -1,14 +1,19 @@
 import { defineConfig, devices } from "@playwright/test"
 
-import { authSecret, baseURL, flowDatabaseURL } from "./tests/e2e/environment"
+import {
+  authSecret,
+  baseURL,
+  flowDatabaseURL,
+  pairOwnerEmail,
+} from "./tests/e2e/environment"
 
 const flows = process.env.PLAYWRIGHT_FLOWS === "1"
 const production = process.env.PLAYWRIGHT_PRODUCTION === "1"
 
 export default defineConfig({
   testDir: "./tests/e2e",
-  testMatch: flows ? "notes-flows.spec.ts" : undefined,
-  testIgnore: flows ? [] : ["**/notes-flows.spec.ts"],
+  testMatch: flows ? "**/*-flows.spec.ts" : undefined,
+  testIgnore: flows ? [] : ["**/*-flows.spec.ts"],
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
   workers: flows || process.env.CI ? 1 : undefined,
@@ -36,8 +41,11 @@ export default defineConfig({
           BETTER_AUTH_SECRET: authSecret,
           YANDEX_CLIENT_ID: "playwright-test-only",
           YANDEX_CLIENT_SECRET: "playwright-test-only",
-          PAIR_OWNER_EMAIL: "",
-          SMTP_HOST: "",
+          PAIR_OWNER_EMAIL: flows ? pairOwnerEmail : "",
+          SMTP_HOST: "127.0.0.1",
+          SMTP_MODE: "mailpit",
+          SMTP_PORT: flows ? (process.env.PLAYWRIGHT_SMTP_PORT ?? "") : "",
+          SMTP_FROM: "notes@example.invalid",
           SMTP_USER: "",
           SMTP_PASSWORD: "",
           PHASE2_TEST: "0",

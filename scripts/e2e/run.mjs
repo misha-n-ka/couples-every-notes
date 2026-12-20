@@ -3,9 +3,12 @@ import { randomBytes, randomUUID } from "node:crypto"
 import { setTimeout } from "node:timers/promises"
 import { promisify } from "node:util"
 
+import { startMailpit } from "./mailpit.mjs"
+
 const exec = promisify(execFile)
 const containerName = `couples-e2e-${randomUUID()}`
 const password = randomBytes(24).toString("hex")
+const mailbox = `${containerName}-mail`
 let child
 let interrupted = false
 
@@ -59,6 +62,7 @@ try {
   const databaseURL = `postgresql://playwright:${password}@127.0.0.1:${binding[1]}/couples_e2e_test`
   const env = {
     ...process.env,
+    ...(await startMailpit(mailbox)),
     PLAYWRIGHT_FLOWS: "1",
     PLAYWRIGHT_FLOW_DATABASE_URL: databaseURL,
     DATABASE_URL: databaseURL,
@@ -88,22 +92,14 @@ try {
   process.exitCode = 1
 } finally {
   // Docker can create the container even if its client times out before replying.
-  try {
-    await exec("docker", ["rm", "--force", containerName], {
-      timeout: 15_000,
-    })
-    console.log("E2E_DATABASE_REMOVED")
-  } catch (error) {
-    if (
-      typeof error?.stderr === "string" &&
-      /No such container/i.test(error.stderr)
-    ) {
-      console.log("E2E_DATABASE_NOT_CREATED")
-    } else {
-      console.error(
-        `E2E_DATABASE_CLEANUP_FAILED: docker rm -f ${containerName}`
-      )
-      process.exitCode = 1
+  for (const name of [mailbox, containerName]) {
+    try {
+      await exec("docker", ["rm", "--force", name], { timeout: 15_000 })
+    } catch (error) {
+      if (!/No such container/i.test(error?.stderr ?? "")) {
+        console.error(`E2E_CLEANUP_FAILED: ${name}`)
+        process.exitCode = 1
+      }
     }
   }
   process.removeListener("SIGINT", stop)
