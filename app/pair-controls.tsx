@@ -3,7 +3,7 @@
 import { useRef, useState } from "react"
 
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Card, CardContent, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 
 import type { PairStatus } from "@/lib/server/pair"
@@ -91,23 +91,25 @@ export function PairControls({
 
   return (
     <Card>
-      <CardHeader>
-        <CardTitle>Общее пространство</CardTitle>
-      </CardHeader>
-      <CardContent className="grid gap-4">
-        {status.pair ? (
-          <p>Общие заметки доступны обоим участникам.</p>
-        ) : (
-          <p>
-            Ссылка действует 24 часа. Отправьте её только партнёру. В пару
-            вступит тот, кто первым подтвердит приглашение.
-          </p>
-        )}
-        {!status.pair && status.hasInvitation && (
-          <p className="text-sm text-muted-foreground">
-            Новая ссылка отменит предыдущую.
-          </p>
-        )}
+      <CardContent className="grid gap-4 md:grid-cols-[minmax(0,1fr)_auto] md:items-center md:gap-x-8">
+        <div className="grid gap-2">
+          <CardTitle className="text-xl font-semibold">
+            Общее пространство
+          </CardTitle>
+          {status.pair ? (
+            <p>Общие заметки доступны обоим участникам.</p>
+          ) : (
+            <p>
+              Ссылка действует 24 часа. Отправьте её только партнёру. В пару
+              вступит тот, кто первым подтвердит приглашение.
+            </p>
+          )}
+          {!status.pair && status.hasInvitation && (
+            <p className="text-sm text-muted-foreground">
+              Новая ссылка отменит предыдущую.
+            </p>
+          )}
+        </div>
         {!status.pair && (
           <Button type="button" disabled={busy} onClick={createLink}>
             {busy
@@ -118,7 +120,7 @@ export function PairControls({
           </Button>
         )}
         {!status.pair && link && (
-          <div className="grid min-w-0 gap-2">
+          <div className="col-span-full grid min-w-0 gap-2 md:grid-cols-subgrid">
             <Input
               aria-label="Ссылка для приглашения"
               readOnly
@@ -132,7 +134,7 @@ export function PairControls({
           </div>
         )}
         {!status.pair && message && (
-          <p role="status" className="text-muted-foreground">
+          <p role="status" className="col-span-full text-muted-foreground">
             {message}
           </p>
         )}
