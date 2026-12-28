@@ -119,7 +119,7 @@ Plans (исторические формулировки до перехода �
 
 **Wave 5 · после 4**
 
-- [ ] [03.1-05-PLAN.md](phases/03.1-ai-assistent-po-zametkam-i-sobytiyam/03.1-05-PLAN.md) — Приёмка, выбор модели и ревью.
+- [ ] [03.1-05-PLAN.md](phases/03.1-ai-assistent-po-zametkam-i-sobytiyam/03.1-05-PLAN.md) — Приёмка, выбор модели и ревью. [Протокол 05.3](phases/03.1-ai-assistent-po-zametkam-i-sobytiyam/03.1-UAT.md).
 
 **Общее ограничение для планов 02 и 03**
 

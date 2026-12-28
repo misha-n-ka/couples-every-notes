@@ -1,15 +1,21 @@
 import assert from "node:assert/strict"
-import { randomUUID } from "node:crypto"
+import { createHmac, randomUUID } from "node:crypto"
 // @ts-expect-error registerHooks was added after @types/node 20.
 import { registerHooks } from "node:module"
-import { drizzle } from "drizzle-orm/node-postgres"
-import { Pool } from "pg"
+import { getCookies } from "better-auth/cookies"
 
-import type { AssistantContinuation } from "../../lib/assistant.ts"
+import type {
+  AssistantContinuation,
+  AssistantResponse,
+} from "../../lib/assistant.ts"
 import type { PrivateNoteInput } from "../../lib/private-note.ts"
+import {
+  authSecret,
+  baseURL,
+  flowDatabaseURL,
+} from "../../tests/e2e/environment.ts"
 
-async function loadNotes(client: Pool) {
-  Object.assign(globalThis, { aiTestDb: drizzle(client) })
+async function loadServer() {
   const hooks = registerHooks({
     resolve(
       specifier: string,
@@ -18,77 +24,186 @@ async function loadNotes(client: Pool) {
     ) {
       if (specifier === "server-only")
         return { url: "data:text/javascript,export {}", shortCircuit: true }
-      if (specifier === "./auth")
-        return {
-          url:
-            "data:text/javascript," +
-            encodeURIComponent(`
-            import {createHmac, randomBytes} from 'node:crypto'
-            const key = randomBytes(32)
-            export const db = globalThis.aiTestDb
-            export const getVerifiedSession = async headers => ({identity:{sessionView:headers.get('X-Session-View')}})
-            export const signAssistantContext = payload => createHmac('sha256',key).update(payload).digest('base64url')
-          `),
-          shortCircuit: true,
-        }
-      if (specifier === "./ai-gateway")
-        return {
-          url:
-            "data:text/javascript," +
-            encodeURIComponent(`
-            export class GatewayError extends Error {}
-            export const gatewayModel = () => 'synthetic'
-            export const requestIntent = async () => ({intent:'ideas'})
-            export const requestCompletion = async () => ({answer:'ok',sources:[1],empty:false,partial:false})
-          `),
-          shortCircuit: true,
-        }
-      if (specifier === "@/lib/assistant-period")
+      if (specifier.startsWith("@/lib/"))
         return next(
-          new URL("../../lib/assistant-period.ts", import.meta.url).href,
+          new URL("../../" + specifier.slice(2) + ".ts", import.meta.url).href,
           context
         )
-      if (specifier === "./schema" || specifier === "./notes")
+      if (["./auth", "./schema", "./notes", "./ai-gateway"].includes(specifier))
         return next(specifier + ".ts", context)
       return next(specifier, context)
     },
   })
   try {
     const notes = await import("../../lib/server/notes.ts")
-    const { askAssistant } = await import("../../lib/server/assistant.ts")
-    return { ...notes, askAssistant }
+    const { db, getVerifiedSession } = await import("../../lib/server/auth.ts")
+    const { POST } = await import("../../app/api/assistant/route.ts")
+    return { ...notes, client: db.$client, getVerifiedSession, POST }
   } finally {
     hooks.deregister()
-    Reflect.deleteProperty(globalThis, "aiTestDb")
   }
 }
 
-export async function checkAiAccess(databaseURL: string) {
-  const url = new URL(databaseURL)
-  if (
-    url.hostname !== "127.0.0.1" ||
-    url.pathname !== "/couples_e2e_test" ||
-    url.search ||
-    url.hash
-  )
-    throw new Error("E2E_DATABASE_URL_INVALID")
-
-  const client = new Pool({
-    connectionString: databaseURL,
-    statement_timeout: 15000,
-  })
+async function checkAiAccess() {
+  assert.ok(process.env.DATABASE_URL === flowDatabaseURL())
   const {
+    client,
+    getVerifiedSession,
+    POST,
     createNote,
     updateNote,
+    deleteNote,
     listAssistantNotes,
     getNote,
     listNotes,
-    askAssistant,
-  } = await loadNotes(client)
+  } = await loadServer()
   const users = Array.from({ length: 5 }, () => randomUUID())
   const [a, b, c, d, solo] = users
   const identity = (userId: string) => ({ userId, sessionId: userId })
   const event = { kind: "all-day", date: "2026-12-28" } as const
+  const timeZone = "Europe/Moscow"
+  const question = "Куда сходить на творческое свидание?"
+  const followUp = "Что взять с собой?"
+  const overlap = "Есть ли пересечения 28 декабря?"
+  const workshop = "Гончарная мастерская"
+  const answer = "Возьмите фартук в мастерскую."
+  const cookies = new Map<string, Headers>()
+  async function login(user: string) {
+    const signature = createHmac("sha256", authSecret)
+      .update(user)
+      .digest("base64")
+    const headers = new Headers({
+      "Content-Type": "application/json",
+      origin: baseURL,
+      cookie:
+        getCookies({ baseURL }).sessionToken.name +
+        "=" +
+        encodeURIComponent(user + "." + signature),
+    })
+    const { identity } = await getVerifiedSession(headers)
+    assert.ok(identity && identity.userId === user)
+    headers.set("X-Session-View", identity.sessionView)
+    cookies.set(user, headers)
+  }
+  async function ask(
+    user: string,
+    text = question,
+    continuation?: AssistantContinuation
+  ) {
+    const response = await POST(
+      new Request(baseURL + "/api/assistant", {
+        method: "POST",
+        headers: cookies.get(user),
+        body: JSON.stringify({ question: text, timeZone, continuation }),
+      })
+    )
+    const body: AssistantResponse & { code?: string } = await response.json()
+    return { status: response.status, body }
+  }
+
+  type SentNote = { number: number; title: string; description: string }
+  type Payload = {
+    question: string
+    turns: AssistantContinuation["turns"]
+    notes?: SentNote[]
+    today?: string
+    timeZone?: string
+  }
+  const calls: { url: string; options?: RequestInit }[] = []
+  const markers = new Set([
+    answer,
+    question,
+    followUp,
+    overlap,
+    "edited",
+    "я".repeat(20),
+  ])
+  let duringIntent: (() => Promise<void>) | undefined
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url: String(url), options })
+    const { messages } = JSON.parse(String(options?.body))
+    const input: Payload = JSON.parse(messages[1].content)
+    if (!input.notes) await duringIntent?.()
+    const source = input.notes?.find((n) => n.title === workshop)
+    const result = input.notes
+      ? source
+        ? { answer, sources: [source.number] }
+        : { answer: "", sources: [] }
+      : input.question === overlap
+        ? { intent: "overlap", start: event.date, end: event.date }
+        : { intent: "ideas" }
+    return Response.json({
+      choices: [{ message: { content: JSON.stringify(result) } }],
+    })
+  }
+  function checkCalls(
+    titles: string[],
+    text = question,
+    continuation?: AssistantContinuation,
+    count = 1
+  ) {
+    const turns = continuation?.turns ?? []
+    // Проверяем вне fetch, иначе обработчик ошибок шлюза может скрыть нарушение.
+    const requests = calls.splice(0).map(({ url, options }) => {
+      assert.equal(url, "https://api.timeweb.ai/v1/chat/completions")
+      assert.equal(options?.method, "POST")
+      assert.equal(options?.redirect, "error")
+      const raw = options?.body
+      assert.ok(typeof raw === "string")
+      assert.doesNotMatch(
+        raw,
+        /example\.invalid|PRIVATE_MARKER|2099-12-31|[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}/i
+      )
+      const payload = JSON.parse(raw)
+      const [system, user] = payload.messages
+      assert.equal(typeof system.content, "string")
+      for (const marker of markers) assert.ok(!system.content.includes(marker))
+      const input: Payload = JSON.parse(user.content)
+      assert.deepEqual(payload, {
+        model: "synthetic",
+        max_completion_tokens: 800,
+        messages: [
+          { role: "system", content: system.content },
+          { role: "user", content: JSON.stringify(input) },
+        ],
+      })
+      return input
+    })
+    const intents = requests.filter((r) => !r.notes)
+    assert.equal(intents.length, count)
+    for (const request of intents) {
+      assert.match(request.today ?? "", /^\d{4}-\d{2}-\d{2}$/)
+      assert.deepEqual(request, {
+        question: text,
+        turns,
+        timeZone,
+        today: request.today,
+      })
+    }
+    const completions = requests.filter((r) => r.notes)
+    assert.equal(completions.length, titles.length ? count : 0)
+    for (const request of completions) {
+      const notes = request.notes!
+      assert.deepEqual(notes.map((n) => n.title).sort(), [...titles].sort())
+      assert.deepEqual(request, {
+        question: text,
+        turns,
+        notes: notes.map(({ title }, i) => ({
+          title,
+          number: i + 1,
+          description: title === "solo" ? "я".repeat(1800) : title,
+        })),
+      })
+    }
+  }
+  const timed = (hour: number) =>
+    ({
+      kind: "timed",
+      timeZone,
+      start: event.date + "T" + hour + ":00",
+      end: event.date + "T" + (hour + 2) + ":00",
+    }) as const
   const input = (
     title: string,
     extra: Partial<PrivateNoteInput> = {}
@@ -105,6 +220,8 @@ export async function checkAiAccess(databaseURL: string) {
   })
 
   async function add(user: string, values: PrivateNoteInput) {
+    markers.add(values.title)
+    markers.add(values.description)
     const result = await createNote(identity(user), values)
     assert.ok(result.status === 201)
     return result.note.id
@@ -142,7 +259,7 @@ export async function checkAiAccess(databaseURL: string) {
     )
     await client.query(
       `INSERT INTO session (id,user_id,token,expires_at,updated_at)
-      SELECT id,id,gen_random_uuid()::text,now()+interval '1 hour',now() FROM unnest($1::text[]) AS id`,
+      SELECT id,id,id,now()+interval '1 hour',now() FROM unnest($1::text[]) AS id`,
       [users]
     )
     await client.query(
@@ -154,23 +271,39 @@ export async function checkAiAccess(databaseURL: string) {
       [a, b, c, d]
     )
 
+    await client.query(
+      `INSERT INTO account (id,account_id,provider_id,user_id,updated_at)
+      SELECT id,id,'yandex',id,now() FROM unnest($1::text[]) AS id`,
+      [users]
+    )
+    for (const user of users) await login(user)
     const personal = await add(a, input("personal"))
-    await add(a, input("appointment", { schedule: event }))
+    const training = await add(a, input("Тренировка", { schedule: timed(18) }))
     const secret = await add(a, input("secret", { isSecret: true }))
-    await add(a, input("secret event", { isSecret: true, schedule: event }))
+    await add(
+      a,
+      input("secret event", {
+        isSecret: true,
+        description: "PRIVATE_MARKER",
+        schedule: { ...event, date: "2099-12-31" },
+      })
+    )
     await add(a, input("excluded", { aiAllowed: false }))
     await add(b, input("partner"))
-    await add(b, input("partner event", { schedule: event }))
-    const shared = input("shared", { visibility: "shared" })
+    await add(
+      b,
+      input("partner event", { schedule: { ...event, date: "2026-12-29" } })
+    )
+    const shared = input(workshop, { visibility: "shared" })
     const sharedId = await add(b, shared)
     assert.equal((await createNote(identity(b), shared)).status, 200)
     assert.equal(
       (await createNote(identity(b), { ...shared, aiAllowed: false })).status,
       409
     )
-    await add(a, input("date", { visibility: "shared", schedule: event }))
+    await add(a, input("Кино", { visibility: "shared", schedule: timed(19) }))
     await add(c, input("foreign", { visibility: "shared" }))
-    await add(solo, input("solo"))
+    await add(solo, input("solo", { description: "я".repeat(2000) }))
 
     await expectNotes(a, [])
     await categories(b, 15)
@@ -179,66 +312,126 @@ export async function checkAiAccess(databaseURL: string) {
       await categories(a, mask)
       await expectNotes(
         a,
-        ["personal", "appointment", "shared", "date"].filter(
+        ["personal", "Тренировка", workshop, "Кино"].filter(
           (_, bit) => mask & (1 << bit)
         )
       )
     }
-    await expectNotes(b, ["partner", "partner event", "shared", "date"])
+    await expectNotes(b, ["partner", "partner event", workshop, "Кино"])
     await categories(d, 15)
     await expectNotes(d, ["foreign"])
     await categories(solo, 15)
     await expectNotes(solo, ["solo"])
 
-    const ask = (userId: string, continuation?: AssistantContinuation) =>
-      askAssistant(
-        { ...identity(userId), sessionView: userId },
-        new Headers({ "X-Session-View": userId }),
-        {
-          question: "Какие есть идеи?",
-          timeZone: "Europe/Moscow",
-          continuation,
-        }
-      )
+    await categories(a, 0)
+    // POST должен повторить ту же фильтрацию при каждом обращении к шлюзу.
+    const noData = await ask(a)
+    assert.equal(noData.status, 200)
+    assert.equal(noData.body.empty, true)
+    assert.deepEqual(noData.body.sources, [])
+    assert.equal(calls.length, 0)
+    await categories(a, 15)
+    const allowedA = ["personal", "Тренировка", workshop, "Кино"]
+    const allowedB = ["partner", "partner event", workshop, "Кино"]
     const attempts = await Promise.all(Array.from({ length: 12 }, () => ask(a)))
     assert.equal(attempts.filter((result) => result.status === 200).length, 6)
     assert.equal(attempts.filter((result) => result.status === 429).length, 6)
-    const first = await ask(b)
-    assert.ok(first.status === 200 && first.body.continuation)
-    const next = await ask(b, first.body.continuation)
-    assert.ok(next.status === 200 && next.body.continuation)
     assert.equal((await ask(a)).status, 429)
+    checkCalls(allowedA, question, undefined, 6)
     await client.query(
       "UPDATE ai_settings SET window_started_at = now() - interval '61 seconds' WHERE user_id = $1",
       [a]
     )
-    assert.equal((await ask(a)).status, 200)
+    for (const user of [a, b]) {
+      const calendar = await ask(user, overlap)
+      assert.equal(calendar.status, 200)
+      if (user === a) {
+        assert.match(calendar.body.answer, /19:00.*20:00/)
+        assert.deepEqual(
+          calendar.body.sources.map((note) => note.title).sort(),
+          ["Кино", "Тренировка"]
+        )
+      } else {
+        assert.deepEqual(calendar.body.sources, [])
+        assert.doesNotMatch(calendar.body.answer, /Тренировка/)
+      }
+      checkCalls([], overlap)
+    }
 
+    async function dialogue(user: string, titles: string[]) {
+      const first = await ask(user)
+      assert.ok(first.status === 200 && first.body.continuation)
+      assert.deepEqual(first.body.sources, [{ id: sharedId, title: workshop }])
+      checkCalls(titles)
+      const next = await ask(user, followUp, first.body.continuation)
+      assert.ok(next.status === 200 && next.body.continuation)
+      assert.equal(next.body.answer, answer)
+      checkCalls(titles, followUp, first.body.continuation)
+      return next.body.continuation
+    }
+    const historyA = await dialogue(a, allowedA)
+    const historyB = await dialogue(b, allowedB)
+    const partial = await ask(solo)
+    assert.equal(partial.body.partial, true)
+    checkCalls(["solo"])
+    await client.query("DELETE FROM session WHERE user_id=$1", [solo])
+    assert.equal((await ask(solo)).status, 401)
+    assert.equal(calls.length, 0)
     assert.equal((await getNote(a, secret))?.title, "secret")
     assert.equal((await listNotes(a, "secret")).length, 2)
     assert.equal(
       (await updateNote(identity(c), sharedId, { aiAllowed: false })).status,
       404
     )
-    assert.equal(
-      (await updateNote(identity(a), sharedId, { aiAllowed: false })).status,
-      200
-    )
+    duringIntent = async () => {
+      assert.equal(
+        (await updateNote(identity(a), sharedId, { aiAllowed: false })).status,
+        200
+      )
+    }
+    const changed = await ask(b, followUp, historyB)
+    duringIntent = undefined
+    assert.equal(changed.status, 409)
+    assert.equal(changed.body.code, "CONTEXT_CHANGED")
+    checkCalls([], followUp, historyB)
     assert.equal(
       (await updateNote(identity(b), sharedId, { title: "edited" })).status,
       200
     )
     assert.equal((await getNote(b, sharedId))?.aiAllowed, false)
-    const stale = await ask(b, next.body.continuation)
-    assert.ok(stale.status === 409 && stale.code === "CONTEXT_CHANGED")
-    await expectNotes(a, ["personal", "appointment", "date"])
-    await expectNotes(b, ["partner", "partner event", "date"])
+    async function expectRevoked(
+      user: string,
+      history?: AssistantContinuation
+    ) {
+      assert.ok(history)
+      const stale = await ask(user, followUp, history)
+      assert.equal(stale.status, 409)
+      assert.equal(stale.body.code, "CONTEXT_CHANGED")
+      assert.equal(calls.length, 0)
+    }
+    await expectRevoked(a, historyA)
+    await expectRevoked(b, historyB)
+    assert.equal((await ask(b)).status, 200)
+    checkCalls(["partner", "partner event", "Кино"])
+    await expectNotes(a, ["personal", "Тренировка", "Кино"])
+    await expectNotes(b, ["partner", "partner event", "Кино"])
+    const beforeCategory = await ask(a)
+    checkCalls(["personal", "Тренировка", "Кино"])
     await categories(a, 2)
-    await expectNotes(a, ["appointment"])
+    await expectRevoked(a, beforeCategory.body.continuation)
+    await expectNotes(a, ["Тренировка"])
     await updateNote(identity(a), personal, { schedule: event })
-    await expectNotes(a, ["appointment", "personal"])
+    await expectNotes(a, ["Тренировка", "personal"])
+    const beforeSecret = await ask(a)
+    checkCalls(["Тренировка", "personal"])
     await updateNote(identity(a), personal, { isSecret: true })
-    await expectNotes(a, ["appointment"])
+    await expectRevoked(a, beforeSecret.body.continuation)
+    await expectNotes(a, ["Тренировка"])
+
+    const beforeDelete = await ask(a)
+    checkCalls(["Тренировка"])
+    assert.equal((await deleteNote(identity(a), training)).status, 204)
+    await expectRevoked(a, beforeDelete.body.continuation)
 
     await client.query(
       "DELETE FROM note WHERE author_profile_id=ANY($1::uuid[])",
@@ -255,6 +448,9 @@ export async function checkAiAccess(databaseURL: string) {
     await client.query("DELETE FROM profile WHERE id=ANY($1::uuid[])", [users])
     await client.query('DELETE FROM "user" WHERE id=ANY($1::text[])', [users])
   } finally {
+    globalThis.fetch = originalFetch
     await client.end()
   }
 }
+
+await checkAiAccess()

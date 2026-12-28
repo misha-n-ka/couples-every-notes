@@ -3,7 +3,7 @@ import { randomBytes, randomUUID } from "node:crypto"
 import { setTimeout } from "node:timers/promises"
 import { promisify } from "node:util"
 
-import { checkAiAccess } from "./check-ai-access.ts"
+import { authSecret, baseURL } from "./settings.mjs"
 import { checkAiMigration } from "./check-ai-migration.mjs"
 import { checkPairMigration } from "./check-pair-migration.mjs"
 
@@ -77,7 +77,21 @@ try {
     timeout: 75_000,
   })
   console.log("E2E_DATABASE_READY: isolated PostgreSQL, migrations applied")
-  await checkAiAccess(databaseURL)
+  // Не наследуем конфигурацию приложения и настоящие реквизиты провайдера.
+  await exec(process.execPath, ["scripts/e2e/check-ai-access.ts"], {
+    env: {
+      PLAYWRIGHT_FLOWS: "1",
+      PLAYWRIGHT_FLOW_DATABASE_URL: databaseURL,
+      DATABASE_URL: databaseURL,
+      BETTER_AUTH_URL: baseURL,
+      BETTER_AUTH_SECRET: authSecret,
+      YANDEX_CLIENT_ID: randomUUID(),
+      YANDEX_CLIENT_SECRET: randomUUID(),
+      TIMEWEB_AI_MODEL: "synthetic",
+      TIMEWEB_AI_TOKEN: randomUUID(),
+    },
+    timeout: 60_000,
+  })
   console.log("E2E_AI_ACCESS_OK")
 
   if (interrupted) throw new Error("E2E_INTERRUPTED")

@@ -139,13 +139,119 @@ test("Ответ выводится как текст, доступ к исто�
   ).toBe(204)
   await source.reload()
   await expect(source.getByText("Запись недоступна")).toBeVisible()
+  await page.getByLabel("Ваш вопрос").fill("Незавершённый вопрос")
   await page.getByRole("link", { name: /настройк/i }).click()
+  await expect(page).toHaveURL("/settings")
   await page.goBack()
+  await expect(page).toHaveURL("/assistant")
   await expect(page.getByLabel("Ваш вопрос")).toHaveValue("")
   await expect(page.getByText(answer)).toHaveCount(0)
   await page.reload()
   await expect(page.getByLabel("Ваш вопрос")).toHaveValue("")
   await expect(page.getByText(answer)).toHaveCount(0)
+})
+
+test("Партнёр отзывает доступ ассистента к общей записи для обоих", async ({
+  account: author,
+  otherAccount: partner,
+  thirdAccount: outsider,
+}) => {
+  const headersFor = async (account: typeof author) => {
+    const response = await account.context.request.get(endpoint)
+    expect(response.status()).toBe(200)
+    const sessionView = response.headers()["x-session-view"]
+    expect(sessionView).toBeTruthy()
+    return { Origin: baseURL, "X-Session-View": sessionView }
+  }
+  const authorHeaders = await headersFor(author)
+  const partnerHeaders = await headersFor(partner)
+  const invitation = await author.context.request.post("/api/pair/invite", {
+    headers: authorHeaders,
+    data: {},
+  })
+  expect(invitation.status()).toBe(200)
+  const { link }: { link: string } = await invitation.json()
+  const url = new URL(link)
+  expect(url.origin).toBe(baseURL)
+  expect(url.pathname).toBe("/pair/accept")
+  expect(url.hash).toMatch(/^#\/[a-f0-9]{64}$/)
+  expect(
+    (
+      await partner.context.request.post("/api/pair/accept", {
+        headers: partnerHeaders,
+        data: { token: url.hash.slice(2) },
+      })
+    ).status()
+  ).toBe(200)
+
+  const title = "Совместная прогулка"
+  const description = "Синтетический план у озера"
+  const created = await author.context.request.post("/api/notes", {
+    headers: authorHeaders,
+    data: {
+      title,
+      description,
+      visibility: "shared",
+      isSecret: false,
+      operationKey: randomUUID(),
+    },
+  })
+  expect(created.status()).toBe(201)
+  const { note }: { note: { id: string } } = await created.json()
+  for (const member of [author, partner, outsider]) {
+    await member.page.goto("/settings")
+    const setting = member.page.getByRole("switch", { name: "Общие заметки" })
+    await expect(setting).not.toBeChecked()
+    await setting.click()
+    await expect(setting).toBeChecked()
+  }
+  expect(await (await outsider.context.request.get(endpoint)).json()).toEqual({
+    ...defaults,
+    sharedNotes: true,
+  })
+
+  await author.page.route("/api/assistant", (route) =>
+    route.fulfill({
+      headers: { "X-Session-View": authorHeaders["X-Session-View"] },
+      json: {
+        answer: "Прогуляйтесь у озера",
+        sources: [{ id: note.id, title }],
+        empty: false,
+        partial: false,
+        timeZone: "Europe/Moscow",
+        historyTruncated: false,
+      },
+    })
+  )
+  await author.page.goto("/assistant")
+  await author.page.getByLabel("Ваш вопрос").fill("Куда сходить?")
+  await author.page.getByRole("button", { name: "Спросить" }).click()
+  const sourceLink = author.page.getByRole("link", { name: title })
+  const path = `/assistant/sources/${note.id}`
+  await expect(sourceLink).toHaveAttribute("href", path)
+  const popup = author.page.waitForEvent("popup")
+  await sourceLink.click()
+  const source = await popup
+  await expect(source.getByText(description)).toBeVisible()
+  await partner.page.goto(path)
+  await expect(partner.page.getByText(description)).toBeVisible()
+  await outsider.page.goto(path)
+  await expect(outsider.page.getByText("Запись недоступна")).toBeVisible()
+  await expect(outsider.page.getByText(description)).toHaveCount(0)
+
+  expect(
+    (
+      await partner.context.request.patch(`/api/notes/${note.id}`, {
+        headers: partnerHeaders,
+        data: { aiAllowed: false },
+      })
+    ).status()
+  ).toBe(200)
+  for (const page of [source, partner.page]) {
+    await page.reload()
+    await expect(page.getByText("Запись недоступна")).toBeVisible()
+    await expect(page.getByText(description)).toHaveCount(0)
+  }
 })
 
 test("Продолжение передаётся без изменений и сбрасывается при отзыве", async ({
@@ -197,7 +303,9 @@ test("Продолжение передаётся без изменений и �
   await expect(page.getByText(/Контекст диалога сокращён/)).toBeVisible()
   await page.getByLabel("Ваш вопрос").fill("Что взять с собой?")
   await page.getByRole("button", { name: "Спросить" }).click()
-  await expect(page.getByRole("alert")).toContainText("Начните новый диалог")
+  await expect(page.getByRole("main").getByRole("alert")).toContainText(
+    "Начните новый диалог"
+  )
   await expect(page.getByText("Гончарная мастерская")).toHaveCount(0)
   await expect(page.getByText("Куда сходить?", { exact: true })).toHaveCount(0)
   await expect(page.getByLabel("Ваш вопрос")).toHaveValue("")
