@@ -61,6 +61,79 @@ test("Ассистент сообщает об отсутствии доступ
   await expect(
     navigation.getByRole("button", { name: "События" })
   ).toHaveAttribute("aria-current", "page")
+  await assistant.click()
+  await expect(page.getByText("Куда сходить?", { exact: true })).toBeVisible()
+  await account.reauthenticate()
+  await page.reload()
+  await expect(page.getByRole("log")).toContainText("Куда сходить?")
+  await expect(otherAccount.page.getByRole("log")).not.toContainText(
+    "Куда сходить?"
+  )
+  const deleted = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/api/assistant/history") &&
+      response.request().method() === "DELETE"
+  )
+  await page.getByRole("button", { name: "Новый диалог" }).click()
+  expect((await deleted).status()).toBe(204)
+  await expect(page.getByLabel("Ваш вопрос")).toBeFocused()
+  await page.reload()
+  await expect(page.getByText("Чем могу помочь?")).toBeVisible()
+  await expect(page.getByRole("log")).not.toContainText("Куда сходить?")
+})
+
+test("Конфликт пагинации обновляет диалог и сохраняет черновик", async ({
+  account,
+}) => {
+  const { page } = account
+  let conflict = false
+  let reloads = 0
+  await page.route("**/api/assistant/history*", async (route) => {
+    const request = route.request()
+    const headers = { "X-Session-View": request.headers()["x-session-view"] }
+    const cursor = new URL(request.url()).searchParams.get("before")
+    if (cursor !== null) {
+      expect(cursor).toBe("1")
+      expect(conflict).toBe(false)
+      conflict = true
+      return route.fulfill({ status: 409, headers })
+    }
+    if (conflict) reloads++
+    await route.fulfill({
+      headers: {
+        ...headers,
+        "X-Dialog-Version": conflict ? "2" : "1",
+        "X-Assistant-Context": "access.content",
+      },
+      json: {
+        before: conflict ? null : "1",
+        dialog: [
+          {
+            question: conflict ? "Новый вопрос" : "Старый вопрос",
+            result: {
+              answer: "Ответ",
+              sources: [],
+              partial: false,
+              empty: false,
+              timeZone: "UTC",
+              historyTruncated: false,
+            },
+          },
+        ],
+      },
+    })
+  })
+  await page.goto("/assistant")
+  const input = page.getByLabel("Ваш вопрос")
+  await expect(page.getByRole("log")).toContainText("Старый вопрос")
+  await input.fill("Черновик")
+  await page
+    .getByRole("button", { name: "Показать предыдущие сообщения" })
+    .click()
+  await expect(page.getByRole("log")).toContainText("Новый вопрос")
+  await expect(page.getByRole("log")).not.toContainText("Старый вопрос")
+  await expect(input).toHaveValue("Черновик")
+  expect(reloads).toBe(1)
 })
 
 test("Ответ выводится как текст, доступ к источнику проверяется заново", async ({
@@ -265,6 +338,9 @@ test("Партнёр отзывает доступ ассистента к об�
       })
     ).status()
   ).toBe(200)
+  await author.page.reload()
+  await expect(author.page.getByText("Чем могу помочь?")).toBeVisible()
+  await expect(author.page.getByText("Прогуляйтесь у озера")).toHaveCount(0)
   for (const page of [source, partner.page]) {
     await page.reload()
     await expect(page.getByText("Запись недоступна")).toBeVisible()
@@ -301,7 +377,7 @@ test("Продолжение передаётся без изменений и �
           sources: [],
           empty: false,
           partial: false,
-          timeZone: "Europe/Moscow",
+          timeZone: request.timeZone,
           historyTruncated: true,
           continuation,
         },
@@ -354,7 +430,7 @@ test("Два ответа остаются в диалоге до истечен
         sources: [],
         empty: false,
         partial: false,
-        timeZone: "Europe/Moscow",
+        timeZone: request.postDataJSON().timeZone,
         historyTruncated: false,
         continuation: { turns, signature: "synthetic" },
       },
@@ -396,8 +472,9 @@ test("Смена сессии без оповещения скрывает им�
   await page.goto("/assistant")
   const displayName = page.getByText("E2E User", { exact: true })
   await expect(displayName).toBeVisible()
-  await account.reauthenticate()
   const question = page.getByLabel("Ваш вопрос")
+  await expect(question).toBeEditable()
+  await account.reauthenticate()
   await question.fill("Какие планы на завтра?")
   const response = page.waitForResponse("/api/assistant")
   await question.press("Enter")
@@ -659,6 +736,23 @@ test("Настройки AI проверяют сессию и обновляю�
     privateNotes: true,
     sharedNotes: true,
   })
+  const history = () => request.get("/api/assistant/history", { headers })
+  expect(
+    (
+      await request.post("/api/assistant", {
+        headers,
+        data: { question: "Планы?" },
+      })
+    ).status()
+  ).toBe(200)
+  expect((await request.patch(endpoint, { headers, data })).status()).toBe(200)
+  expect((await (await history()).json()).dialog).toHaveLength(1)
+  expect(
+    (
+      await request.patch(endpoint, { headers, data: { sharedNotes: false } })
+    ).status()
+  ).toBe(200)
+  expect((await (await history()).json()).dialog).toHaveLength(0)
   await account.reauthenticate()
   expect(
     (

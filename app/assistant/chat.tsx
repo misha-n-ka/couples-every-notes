@@ -9,16 +9,20 @@ import {
   Heart,
   Loader2,
   MessageCircleHeart,
+  Plus,
   RotateCcw,
   Sparkles,
 } from "lucide-react"
 import Link from "next/link"
-import { useEffect, useRef, useState, type FormEvent } from "react"
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import {
+  clearLegacyAssistantDialog,
   questionLimit,
+  reconcileDialog,
+  type Dialog,
   type AssistantRequest,
   type AssistantResponse,
 } from "@/lib/assistant"
@@ -78,6 +82,7 @@ export function AssistantScreen({
   displayName?: string
 }) {
   const [expired, setExpired] = useState(false)
+  const expire = useCallback(() => setExpired(true), [])
   if (expired)
     return (
       <main className="mx-auto max-w-xl p-6">
@@ -90,10 +95,7 @@ export function AssistantScreen({
       <DashboardHeader section="assistant" displayName={displayName} />
       <main className="mx-auto mb-[calc(4.25rem+max(0.5rem,env(safe-area-inset-bottom)))] flex min-h-0 w-full max-w-3xl flex-1 flex-col overflow-y-auto overscroll-contain lg:mb-0">
         <h1 className="sr-only">Ассистент</h1>
-        <AssistantChat
-          sessionView={sessionView}
-          onSessionInvalid={() => setExpired(true)}
-        />
+        <AssistantChat sessionView={sessionView} onSessionInvalid={expire} />
       </main>
     </div>
   )
@@ -107,9 +109,13 @@ function AssistantChat({
   onSessionInvalid: () => void
 }) {
   const [question, setQuestion] = useState("")
-  const [dialog, setDialog] = useState<
-    { question: string; result: AssistantResponse }[]
-  >([])
+  const [dialog, setDialog] = useState<Dialog>([])
+  const [restoring, setRestoring] = useState(true)
+  const [before, setBefore] = useState<string | null>(null)
+  const [historyBusy, setHistoryBusy] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const version = useRef("")
+  const context = useRef<string | null>(null)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState("")
   const request = useRef<AbortController | null>(null)
@@ -117,14 +123,142 @@ function AssistantChat({
   const input = useRef<HTMLTextAreaElement>(null)
   const latest = useRef<HTMLElement>(null)
 
-  useEffect(() => () => request.current?.abort(), [])
+  const loadHistory = useCallback(
+    async function loadPage(cursor?: string): Promise<void> {
+      const controller = new AbortController()
+      request.current = controller
+      try {
+        const response = await fetch(
+          "/api/assistant/history" +
+            (cursor ? "?before=" + encodeURIComponent(cursor) : ""),
+          {
+            headers: {
+              "X-Session-View": sessionView,
+              "X-Dialog-Version": version.current,
+            },
+            cache: "no-store",
+            signal: controller.signal,
+          }
+        )
+        if (controller.signal.aborted) return
+        if (getSessionIssue(response, sessionView) === "invalid") {
+          onSessionInvalid()
+          return
+        }
+        if (cursor && response.status === 409) {
+          setDialog([])
+          setBefore(null)
+          await loadPage()
+          return
+        }
+        const current = response.headers.get("X-Assistant-Context")
+        const received = response.headers.get("X-Dialog-Version")
+        if (
+          !response.ok ||
+          !current ||
+          !received ||
+          response.headers.get("X-Session-View") !== sessionView
+        )
+          throw new Error("HISTORY_UNAVAILABLE")
+        const page: { dialog: Dialog; before: string | null } =
+          await response.json()
+        if (controller.signal.aborted) return
+        if (
+          !Array.isArray(page.dialog) ||
+          !page.dialog.every(
+            (item) =>
+              typeof item?.question === "string" && validResult(item.result)
+          ) ||
+          (page.before !== null && !/^[1-9]\d*$/.test(page.before))
+        )
+          throw new Error("INVALID_HISTORY")
+        const previous = context.current
+        context.current = current
+        version.current = received
+        setBefore(page.before)
+        setDialog((existing) =>
+          cursor
+            ? [...page.dialog, ...reconcileDialog(existing, previous, current)]
+            : page.dialog
+        )
+      } catch {
+        if (!controller.signal.aborted) setFailed(true)
+      } finally {
+        if (request.current === controller && !controller.signal.aborted) {
+          request.current = null
+          setRestoring(false)
+          setHistoryBusy(false)
+        }
+      }
+    },
+    [sessionView, onSessionInvalid]
+  )
+
+  useEffect(() => {
+    clearLegacyAssistantDialog()
+    void loadHistory()
+    return () => request.current?.abort()
+  }, [loadHistory])
+  const last = dialog.at(-1)
   useEffect(() => {
     latest.current?.scrollIntoView({ block: "nearest" })
-  }, [dialog.length, pending])
+  }, [last, pending])
 
   function edit(value: string) {
     setQuestion(value)
     setError("")
+  }
+
+  async function newDialog() {
+    request.current?.abort()
+    const controller = new AbortController()
+    request.current = controller
+    setPending(false)
+    setHistoryBusy(true)
+    setError("")
+    try {
+      const response = await fetch("/api/assistant/history", {
+        method: "DELETE",
+        cache: "no-store",
+        signal: controller.signal,
+        headers: {
+          "X-Session-View": sessionView,
+          "X-Dialog-Version": version.current,
+        },
+      })
+      if (controller.signal.aborted) return
+      if (getSessionIssue(response, sessionView) === "invalid") {
+        onSessionInvalid()
+        return
+      }
+      if (response.status === 409) {
+        setDialog([])
+        await loadHistory()
+        setError("Диалог изменился. Проверьте историю перед удалением.")
+        return
+      }
+      const next = response.headers.get("X-Dialog-Version")
+      if (
+        !response.ok ||
+        !next ||
+        response.headers.get("X-Session-View") !== sessionView
+      )
+        throw new Error("DELETE_FAILED")
+      version.current = next
+      context.current = null
+      setDialog([])
+      setBefore(null)
+      edit("")
+      input.current?.focus()
+    } catch {
+      if (!controller.signal.aborted)
+        setError("Не удалось удалить диалог. Повторите попытку.")
+    } finally {
+      if (request.current === controller) {
+        request.current = null
+        setHistoryBusy(false)
+      }
+    }
   }
 
   async function ask() {
@@ -137,11 +271,18 @@ function AssistantChat({
     try {
       const timeZone =
         Intl.DateTimeFormat().resolvedOptions().timeZone || "Europe/Moscow"
-      const continuation = dialog.at(-1)?.result.continuation
+      const continuation =
+        last?.result.timeZone === timeZone
+          ? last.result.continuation
+          : undefined
       const response = await fetch("/api/assistant", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
+          "X-Dialog-Version": version.current,
+          ...(context.current
+            ? { "X-Assistant-Context": context.current }
+            : {}),
           "X-Session-View": sessionView,
         },
         body: JSON.stringify({
@@ -157,6 +298,7 @@ function AssistantChat({
         onSessionInvalid()
         return
       }
+      const contextId = response.headers.get("X-Assistant-Context")
       if (!response.ok) {
         const retryAfter = response.headers.get("Retry-After")
         if (response.status === 409) {
@@ -164,9 +306,26 @@ function AssistantChat({
             .json()
             .catch(() => ({}))
           if (controller.signal.aborted) return
-          if (body.code === "CONTEXT_CHANGED") {
+          if (body.code === "DIALOG_CHANGED") {
             setDialog([])
-            setQuestion("")
+            setPending(false)
+            setHistoryBusy(true)
+            await loadHistory()
+            setError("Диалог изменился. Проверьте историю и повторите вопрос.")
+            return
+          }
+          if (body.code === "CONTEXT_CHANGED") {
+            const updated = reconcileDialog(dialog, context.current, contextId)
+            if (updated.length && updated !== dialog) {
+              context.current = contextId
+              setDialog(updated)
+              setError("Заметки изменились во время ответа. Повторите вопрос.")
+              return
+            }
+            setDialog([])
+            setBefore(null)
+            context.current = null
+            edit("")
             setError(
               "Доступные записи или контекст изменились. Начните новый диалог."
             )
@@ -188,7 +347,12 @@ function AssistantChat({
         !validResult(body)
       )
         throw new Error("INVALID_RESPONSE")
-      setDialog((current) => [...current, { question: value, result: body }])
+      const previous = reconcileDialog(dialog, context.current, contextId)
+      const next = [...previous, { question: value, result: body }]
+      context.current = contextId
+      setDialog(next)
+      version.current =
+        response.headers.get("X-Dialog-Version") ?? version.current
       setQuestion("")
     } catch {
       if (!controller.signal.aborted) setError(unavailable)
@@ -206,10 +370,36 @@ function AssistantChat({
     void ask()
   }
 
+  if (failed)
+    return (
+      <div className="p-4">
+        <p role="alert">Не удалось загрузить историю диалога.</p>
+        <ReloadSession />
+      </div>
+    )
+  if (restoring)
+    return (
+      <p role="status" className="p-4">
+        Загрузка диалога…
+      </p>
+    )
+
   const retry = !!error && !!question.trim()
 
   return (
     <>
+      {(dialog.length > 0 || pending || error) && (
+        <Button
+          type="button"
+          variant="ghost"
+          className="mt-2 mr-4 min-h-11 shrink-0 self-end"
+          disabled={historyBusy}
+          onClick={newDialog}
+        >
+          <Plus aria-hidden="true" />
+          Новый диалог
+        </Button>
+      )}
       <div className="flex flex-1 flex-col px-4 py-5 sm:px-6 sm:py-8 [@media(min-height:32rem)]:overflow-y-auto">
         {!dialog.length && !pending && (
           <div className="mx-auto my-auto w-full max-w-md">
@@ -246,13 +436,28 @@ function AssistantChat({
             </div>
           </div>
         )}
+        {before && (
+          <Button
+            type="button"
+            className="mx-auto mb-4 shrink-0"
+            variant="outline"
+            disabled={pending || historyBusy}
+            onClick={() => {
+              setHistoryBusy(true)
+              setError("")
+              void loadHistory(before)
+            }}
+          >
+            {historyBusy ? "Загрузка…" : "Показать предыдущие сообщения"}
+          </Button>
+        )}
         <div
           role="log"
           aria-label="Диалог с ассистентом"
           aria-live="polite"
           className="grid min-w-0 gap-6"
         >
-          {dialog.map(({ question: asked, result }, index) => (
+          {dialog.map(({ question: asked, result, contextReset }, index) => (
             <div key={index} className="grid min-w-0 gap-4">
               <Question text={asked} />
               <section
@@ -326,6 +531,14 @@ function AssistantChat({
                   </p>
                 </div>
               </section>
+              {contextReset && (
+                <p
+                  role="status"
+                  className="border-t pt-4 text-center text-sm text-muted-foreground"
+                >
+                  Заметки изменились. Контекст ассистента обновлён.
+                </p>
+              )}
             </div>
           ))}
           {pending && (
@@ -377,7 +590,7 @@ function AssistantChat({
             }}
             maxLength={questionLimit}
             required
-            readOnly={pending}
+            readOnly={pending || historyBusy}
             placeholder={
               dialog.length
                 ? "Задайте уточняющий вопрос"
@@ -387,7 +600,7 @@ function AssistantChat({
           />
           <Button
             type="submit"
-            disabled={!question.trim() || pending}
+            disabled={!question.trim() || pending || historyBusy}
             aria-label={retry ? "Повторить" : "Спросить"}
             size="icon"
             className="size-11 rounded-full"
@@ -400,7 +613,8 @@ function AssistantChat({
           </Button>
         </div>
         <p className="text-center text-xs leading-relaxed text-muted-foreground">
-          Вопрос, история и разрешённые записи передаются модели через Timeweb.{" "}
+          История сохраняется в вашем аккаунте. Вопрос, контекст и разрешённые
+          записи передаются модели через Timeweb.{" "}
           <Link
             href="/settings"
             prefetch={false}

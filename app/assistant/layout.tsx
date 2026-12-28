@@ -3,6 +3,7 @@
 import { useEffect, useState, type ReactNode } from "react"
 import { flushSync } from "react-dom"
 
+import { clearLegacyAssistantDialog } from "@/lib/assistant"
 import { sessionChannel } from "../account-panel"
 import { ReloadSession } from "../session-error"
 
@@ -22,7 +23,10 @@ export default function AssistantLayout({ children }: { children: ReactNode }) {
       typeof BroadcastChannel === "undefined"
         ? null
         : new BroadcastChannel(sessionChannel)
-    channel?.addEventListener("message", hide)
+    channel?.addEventListener("message", () => {
+      clearLegacyAssistantDialog()
+      hide()
+    })
     window.addEventListener("pagehide", hide)
     window.addEventListener("pageshow", restore)
     return () => {

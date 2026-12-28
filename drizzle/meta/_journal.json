@@ -36,6 +36,20 @@
       "when": 1798465816504,
       "tag": "0004_ai_access",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798545600000,
+      "tag": "0005_assistant_access_revision",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798546200000,
+      "tag": "0006_assistant_messages",
+      "breakpoints": true
     }
   ]
 }

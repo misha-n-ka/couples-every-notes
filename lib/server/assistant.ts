@@ -1,13 +1,15 @@
 import "server-only"
 
-import { timingSafeEqual } from "node:crypto"
+import { createHash, timingSafeEqual } from "node:crypto"
 import { isDeepStrictEqual } from "node:util"
 import { and, eq, lt, or, sql } from "drizzle-orm"
 
-import type {
-  AssistantRequest,
-  AssistantResponse,
-  AssistantTurn,
+import { dialogVersion } from "@/lib/server/assistant-history"
+import {
+  sameAssistantAccess,
+  type AssistantRequest,
+  type AssistantResponse,
+  type AssistantTurn,
 } from "@/lib/assistant"
 import {
   eventsInPeriod,
@@ -29,6 +31,20 @@ import { aiSettings } from "./schema"
 type Identity = NonNullable<
   Awaited<ReturnType<typeof getVerifiedSession>>["identity"]
 >
+
+export function assistantContextId(
+  identity: Identity,
+  snapshot: Awaited<ReturnType<typeof getAssistantSnapshot>>
+) {
+  // История переживает смену ключа подписи, а продолжение диалога сбрасывается.
+  const access = createHash("sha256")
+    .update(JSON.stringify(["access", identity.userId, snapshot.settings]))
+    .digest("base64url")
+  const content = signAssistantContext(
+    JSON.stringify(["dialog", access, gatewayModel(), snapshot.notes])
+  )
+  return `${access}.${content}`
+}
 
 async function reserveQuestion(userId: string) {
   // Условие и счётчик меняются одним UPDATE даже при одновременных запросах.
@@ -98,7 +114,7 @@ function continuationFor(
 ) {
   // История передаётся как JSON внутри строки сообщения шлюза.
   const signature = "x".repeat(43)
-  const window = [...turns]
+  const window = turns.slice(-30)
   while (
     Buffer.byteLength(
       JSON.stringify(JSON.stringify({ turns: window, signature }))
@@ -111,32 +127,50 @@ function continuationFor(
   }
 }
 
+export function signHistory(
+  identity: Identity,
+  contextId: string,
+  version: string,
+  timeZone: string,
+  turns: AssistantTurn[]
+) {
+  return signAssistantContext(
+    JSON.stringify([
+      identity.userId,
+      identity.sessionId,
+      identity.sessionView,
+      contextId,
+      version,
+      timeZone,
+      turns,
+    ])
+  )
+}
+
 export async function askAssistant(
   identity: Identity,
   headers: Headers,
+  version: string,
   { question, timeZone, continuation }: AssistantRequest & { timeZone: string },
   requestSignal?: AbortSignal
 ) {
   const snapshot = await getAssistantSnapshot(identity.userId)
   const { notes } = snapshot
   const model = gatewayModel()
+  const contextId = assistantContextId(identity, snapshot)
+  const previous = headers.get("X-Assistant-Context")
   const changed = {
     status: 409,
     code: "CONTEXT_CHANGED",
+    contextId,
     sessionView: identity.sessionView,
   } as const
   const sign = (turns: AssistantTurn[]) =>
-    signAssistantContext(
-      JSON.stringify([
-        identity.userId,
-        identity.sessionId,
-        identity.sessionView,
-        model,
-        timeZone,
-        snapshot,
-        turns,
-      ])
-    )
+    signHistory(identity, contextId, version, timeZone, turns)
+  if (previous && previous !== contextId) {
+    if (!sameAssistantAccess(previous, contextId)) return changed
+    continuation = undefined
+  }
   const turns = continuation?.turns ?? []
   if (continuation) {
     if (
@@ -159,7 +193,7 @@ export async function askAssistant(
       timeZone,
       historyTruncated: false,
     }
-    return { status: 200, body } as const
+    return { status: 200, body, contextId } as const
   }
   if (!model) return { status: 503, code: "ASSISTANT_UNAVAILABLE" } as const
   if (!(await reserveQuestion(identity.userId)))
@@ -176,8 +210,16 @@ export async function askAssistant(
         sessionView: current.identity.sessionView,
       } as const
     const latest = await getAssistantSnapshot(identity.userId)
+    const currentVersion = await dialogVersion(identity)
+    if (!currentVersion) return { status: 401, code: "AUTH_REQUIRED" } as const
+    if (currentVersion !== version)
+      return {
+        status: 409,
+        code: "DIALOG_CHANGED",
+        sessionView: identity.sessionView,
+      } as const
     if (gatewayModel() !== model || !isDeepStrictEqual(snapshot, latest))
-      return changed
+      return { ...changed, contextId: assistantContextId(identity, latest) }
   }
 
   const before = await checkContext()
@@ -248,7 +290,7 @@ export async function askAssistant(
       timeZone,
       ...continuationFor([...turns, { question, answer }], sign),
     }
-    return { status: 200, body } as const
+    return { status: 200, body, contextId } as const
   } finally {
     clearTimeout(timeout)
   }

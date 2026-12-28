@@ -50,6 +50,7 @@ async function checkAiAccess() {
     updateNote,
     deleteNote,
     listAssistantNotes,
+    getAssistantSnapshot,
     getNote,
     listNotes,
   } = await loadServer()
@@ -137,7 +138,8 @@ async function checkAiAccess() {
     titles: string[],
     text = question,
     continuation?: AssistantContinuation,
-    count = 1
+    minCompleted = 1,
+    maxIntents = minCompleted
   ) {
     const turns = continuation?.turns ?? []
     // Проверяем вне fetch, иначе обработчик ошибок шлюза может скрыть нарушение.
@@ -167,7 +169,8 @@ async function checkAiAccess() {
       return input
     })
     const intents = requests.filter((r) => !r.notes)
-    assert.equal(intents.length, count)
+    // Конфликт версии может остановить запрос до первого или второго вызова.
+    assert.ok(intents.length >= minCompleted && intents.length <= maxIntents)
     for (const request of intents) {
       assert.match(request.today ?? "", /^\d{4}-\d{2}-\d{2}$/)
       assert.deepEqual(request, {
@@ -178,7 +181,12 @@ async function checkAiAccess() {
       })
     }
     const completions = requests.filter((r) => r.notes)
-    assert.equal(completions.length, titles.length ? count : 0)
+    if (titles.length)
+      assert.ok(
+        completions.length >= minCompleted &&
+          completions.length <= intents.length
+      )
+    else assert.equal(completions.length, 0)
     for (const request of completions) {
       const notes = request.notes!
       assert.deepEqual(notes.map((n) => n.title).sort(), [...titles].sort())
@@ -330,10 +338,19 @@ async function checkAiAccess() {
     const allowedA = ["personal", "Тренировка", workshop, "Кино"]
     const allowedB = ["partner", "partner event", workshop, "Кино"]
     const attempts = await Promise.all(Array.from({ length: 12 }, () => ask(a)))
-    assert.equal(attempts.filter((result) => result.status === 200).length, 6)
+    const written = attempts.filter((result) => result.status === 200).length
+    assert.ok(written >= 1)
+    assert.equal(
+      written +
+        attempts.filter(
+          (result) =>
+            result.status === 409 && result.body.code === "DIALOG_CHANGED"
+        ).length,
+      6
+    )
     assert.equal(attempts.filter((result) => result.status === 429).length, 6)
     assert.equal((await ask(a)).status, 429)
-    checkCalls(allowedA, question, undefined, 6)
+    checkCalls(allowedA, question, undefined, written, 6)
     await client.query(
       "UPDATE ai_settings SET window_started_at = now() - interval '61 seconds' WHERE user_id = $1",
       [a]
@@ -365,8 +382,16 @@ async function checkAiAccess() {
       checkCalls(titles, followUp, first.body.continuation)
       return next.body.continuation
     }
+    const historyCount = async () =>
+      (
+        await client.query(
+          "SELECT DISTINCT user_id FROM assistant_messages WHERE user_id = ANY($1::text[])",
+          [[a, b]]
+        )
+      ).rowCount
     const historyA = await dialogue(a, allowedA)
     const historyB = await dialogue(b, allowedB)
+    assert.equal(await historyCount(), 2)
     const partial = await ask(solo)
     assert.equal(partial.body.partial, true)
     checkCalls(["solo"])
@@ -388,8 +413,15 @@ async function checkAiAccess() {
     const changed = await ask(b, followUp, historyB)
     duringIntent = undefined
     assert.equal(changed.status, 409)
-    assert.equal(changed.body.code, "CONTEXT_CHANGED")
+    assert.equal(changed.body.code, "DIALOG_CHANGED")
     checkCalls([], followUp, historyB)
+    assert.equal(await historyCount(), 0)
+    for (const user of [a, b]) {
+      assert.equal(
+        (await getAssistantSnapshot(user)).settings?.accessRevision,
+        1
+      )
+    }
     assert.equal(
       (await updateNote(identity(b), sharedId, { title: "edited" })).status,
       200
