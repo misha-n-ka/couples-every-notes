@@ -22,6 +22,7 @@ import {
   type AssistantRequest,
   type AssistantResponse,
 } from "@/lib/assistant"
+import { DashboardHeader } from "../dashboard-header"
 import { getSessionIssue, ReloadSession } from "../session-error"
 
 const examples = [
@@ -69,13 +70,47 @@ function validResult(
   )
 }
 
-export function AssistantChat({ sessionView }: { sessionView: string }) {
+export function AssistantScreen({
+  sessionView,
+  displayName,
+}: {
+  sessionView: string
+  displayName?: string
+}) {
+  const [expired, setExpired] = useState(false)
+  if (expired)
+    return (
+      <main className="mx-auto max-w-xl p-6">
+        <ReloadSession />
+      </main>
+    )
+
+  return (
+    <div className="phase-two-controls notes-shell flex h-dvh flex-col">
+      <DashboardHeader section="assistant" displayName={displayName} />
+      <main className="mx-auto mb-[calc(4.25rem+max(0.5rem,env(safe-area-inset-bottom)))] flex min-h-0 w-full max-w-3xl flex-1 flex-col overflow-y-auto overscroll-contain lg:mb-0">
+        <h1 className="sr-only">Ассистент</h1>
+        <AssistantChat
+          sessionView={sessionView}
+          onSessionInvalid={() => setExpired(true)}
+        />
+      </main>
+    </div>
+  )
+}
+
+function AssistantChat({
+  sessionView,
+  onSessionInvalid,
+}: {
+  sessionView: string
+  onSessionInvalid: () => void
+}) {
   const [question, setQuestion] = useState("")
   const [dialog, setDialog] = useState<
     { question: string; result: AssistantResponse }[]
   >([])
   const [pending, setPending] = useState(false)
-  const [expired, setExpired] = useState(false)
   const [error, setError] = useState("")
   const request = useRef<AbortController | null>(null)
 
@@ -94,7 +129,7 @@ export function AssistantChat({ sessionView }: { sessionView: string }) {
 
   async function ask() {
     const value = question.trim()
-    if (!value || request.current || expired) return
+    if (!value || request.current) return
     const controller = new AbortController()
     request.current = controller
     setError("")
@@ -119,9 +154,7 @@ export function AssistantChat({ sessionView }: { sessionView: string }) {
       })
       if (controller.signal.aborted) return
       if (getSessionIssue(response, sessionView) === "invalid") {
-        setQuestion("")
-        setDialog([])
-        setExpired(true)
+        onSessionInvalid()
         return
       }
       if (!response.ok) {
@@ -173,17 +206,11 @@ export function AssistantChat({ sessionView }: { sessionView: string }) {
     void ask()
   }
 
-  if (expired)
-    return (
-      <div className="p-6">
-        <ReloadSession />
-      </div>
-    )
   const retry = !!error && !!question.trim()
 
   return (
     <>
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-4 py-5 sm:px-6 sm:py-8">
+      <div className="flex flex-1 flex-col px-4 py-5 sm:px-6 sm:py-8 [@media(min-height:32rem)]:overflow-y-auto">
         {!dialog.length && !pending && (
           <div className="mx-auto my-auto w-full max-w-md">
             <div className="relative mx-auto grid size-16 place-items-center rounded-full bg-surface-secondary text-primary max-sm:size-12">

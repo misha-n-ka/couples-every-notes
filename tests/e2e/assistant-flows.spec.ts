@@ -361,6 +361,8 @@ test("Два ответа остаются в диалоге до истечен
     })
   })
   await page.goto("/assistant")
+  const displayName = page.getByText("E2E User", { exact: true })
+  await expect(displayName).toBeVisible()
   const log = page.getByRole("log", { name: "Диалог с ассистентом" })
   const replies = log.getByRole("region", { name: "Ответ ассистента" })
   for (const [index, question] of [
@@ -386,6 +388,55 @@ test("Два ответа остаются в диалоге до истечен
     page.getByRole("button", { name: "Перезагрузить страницу" })
   ).toBeVisible()
   await expect(replies).toHaveCount(0)
+  await expect(displayName).toHaveCount(0)
+})
+
+test("Смена сессии без оповещения скрывает имя и чат", async ({ account }) => {
+  const { page } = account
+  await page.goto("/assistant")
+  const displayName = page.getByText("E2E User", { exact: true })
+  await expect(displayName).toBeVisible()
+  await account.reauthenticate()
+  const question = page.getByLabel("Ваш вопрос")
+  await question.fill("Какие планы на завтра?")
+  const response = page.waitForResponse("/api/assistant")
+  await question.press("Enter")
+  const changed = await response
+  expect(changed.status()).toBe(409)
+  const previousView = changed.request().headers()["x-session-view"]
+  const currentView = changed.headers()["x-session-view"]
+  expect(
+    Boolean(previousView && currentView && previousView !== currentView)
+  ).toBe(true)
+  await expect(
+    page.getByRole("button", { name: "Перезагрузить страницу" })
+  ).toBeVisible()
+  await expect(displayName).toHaveCount(0)
+  await expect(question).toHaveCount(0)
+})
+
+test("В горизонтальной ориентации многострочный вопрос не закрывает настройки", async ({
+  account,
+}) => {
+  const { page } = account
+  await page.setViewportSize({ width: 640, height: 320 })
+  await page.goto("/assistant")
+  const question = page.getByLabel("Ваш вопрос")
+  await question.fill("Планы на день\n".repeat(8))
+  await expect(question).toHaveCSS("height", "128px")
+  const settings = page.getByRole("link", { name: "Настройки доступа" })
+  await settings.scrollIntoViewIfNeeded()
+  const navigation = page.getByRole("navigation", {
+    name: "Основная навигация",
+  })
+  await expect(settings).toBeInViewport({ ratio: 1 })
+  expect(
+    await settings.evaluate((link) => link.getBoundingClientRect().bottom)
+  ).toBeLessThanOrEqual(
+    await navigation.evaluate((nav) => nav.getBoundingClientRect().top)
+  )
+  await settings.click()
+  await expect(page).toHaveURL("/settings")
 })
 
 test("Смена сессии скрывает вопрос и поздний ответ", async ({ account }) => {
