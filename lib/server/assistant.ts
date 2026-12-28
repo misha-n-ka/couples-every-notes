@@ -253,6 +253,17 @@ export async function askAssistant(
         empty: false,
         partial: false,
       }
+    } else if (intent.intent === "notes") {
+      const unscheduled = notes.filter((note) => note.schedule === null)
+      const listed = sources(unscheduled.slice(0, 50))
+      response = {
+        answer:
+          listed.map(({ title }) => `• ${title}`).join("\n") ||
+          "Доступных заметок нет.",
+        sources: listed,
+        partial: unscheduled.length > listed.length,
+        empty: false,
+      }
     } else {
       const events = period ? eventsInPeriod(notes, period, timeZone) : []
       if (intent.intent === "ideas") {
