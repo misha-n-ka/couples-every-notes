@@ -3,11 +3,11 @@ import { randomUUID } from "node:crypto"
 // @ts-expect-error registerHooks was added after @types/node 20.
 import { registerHooks } from "node:module"
 import { drizzle } from "drizzle-orm/node-postgres"
-import { Client } from "pg"
+import { Pool } from "pg"
 
 import type { PrivateNoteInput } from "../../lib/private-note.ts"
 
-async function loadNotes(client: Client) {
+async function loadNotes(client: Pool) {
   Object.assign(globalThis, { aiTestDb: drizzle(client) })
   const hooks = registerHooks({
     resolve(
@@ -19,15 +19,23 @@ async function loadNotes(client: Client) {
         return { url: "data:text/javascript,export {}", shortCircuit: true }
       if (specifier === "./auth")
         return {
-          url: "data:text/javascript,export const db = globalThis.aiTestDb",
+          url: "data:text/javascript,export const db = globalThis.aiTestDb; export const getVerifiedSession = async headers => ({identity:{sessionView:headers.get('X-Session-View')}})",
           shortCircuit: true,
         }
-      if (specifier === "./schema") return next("./schema.ts", context)
+      if (specifier === "./ai-gateway")
+        return {
+          url: "data:text/javascript,export const isGatewayConfigured = () => true; export const requestCompletion = async () => ({answer:'ok',sources:[1],empty:false,partial:false})",
+          shortCircuit: true,
+        }
+      if (specifier === "./schema" || specifier === "./notes")
+        return next(specifier + ".ts", context)
       return next(specifier, context)
     },
   })
   try {
-    return await import("../../lib/server/notes.ts")
+    const notes = await import("../../lib/server/notes.ts")
+    const { askAssistant } = await import("../../lib/server/assistant.ts")
+    return { ...notes, askAssistant }
   } finally {
     hooks.deregister()
     Reflect.deleteProperty(globalThis, "aiTestDb")
@@ -44,12 +52,18 @@ export async function checkAiAccess(databaseURL: string) {
   )
     throw new Error("E2E_DATABASE_URL_INVALID")
 
-  const client = new Client({
+  const client = new Pool({
     connectionString: databaseURL,
     statement_timeout: 15000,
   })
-  const { createNote, updateNote, listAssistantNotes, getNote, listNotes } =
-    await loadNotes(client)
+  const {
+    createNote,
+    updateNote,
+    listAssistantNotes,
+    getNote,
+    listNotes,
+    askAssistant,
+  } = await loadNotes(client)
   const users = Array.from({ length: 5 }, () => randomUUID())
   const [a, b, c, d, solo] = users
   const identity = (userId: string) => ({ userId, sessionId: userId })
@@ -99,7 +113,6 @@ export async function checkAiAccess(databaseURL: string) {
       ])
   }
 
-  await client.connect()
   try {
     await client.query(
       `INSERT INTO "user" (id,name,email)
@@ -155,6 +168,24 @@ export async function checkAiAccess(databaseURL: string) {
     await expectNotes(d, ["foreign"])
     await categories(solo, 15)
     await expectNotes(solo, ["solo"])
+
+    const ask = (userId: string) =>
+      askAssistant(
+        { ...identity(userId), sessionView: userId },
+        new Headers({ "X-Session-View": userId }),
+        "Какие есть идеи?"
+      )
+    const attempts = await Promise.all(Array.from({ length: 12 }, () => ask(a)))
+    assert.equal(attempts.filter((result) => result.status === 200).length, 6)
+    assert.equal(attempts.filter((result) => result.status === 429).length, 6)
+    assert.equal((await ask(b)).status, 200)
+    assert.equal((await ask(a)).status, 429)
+    await client.query(
+      "UPDATE ai_settings SET window_started_at = now() - interval '61 seconds' WHERE user_id = $1",
+      [a]
+    )
+    assert.equal((await ask(a)).status, 200)
+
     assert.equal((await getNote(a, secret))?.title, "secret")
     assert.equal((await listNotes(a, "secret")).length, 2)
     assert.equal(

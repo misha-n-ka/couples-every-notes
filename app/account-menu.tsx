@@ -1,6 +1,6 @@
 "use client"
 
-import { Settings, UserRound } from "lucide-react"
+import { MessageCircle, Settings, UserRound } from "lucide-react"
 import Link from "next/link"
 
 import { Button } from "@/components/ui/button"
@@ -27,6 +27,13 @@ export function AccountMenu() {
         >
           <UserRound aria-hidden="true" />
           Профиль
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          className="min-h-11 rounded-md"
+          render={<Link href="/assistant" prefetch={false} />}
+        >
+          <MessageCircle aria-hidden="true" />
+          Ассистент
         </DropdownMenuItem>
         <DropdownMenuItem
           className="min-h-11 rounded-md"
