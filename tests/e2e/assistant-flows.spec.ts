@@ -72,6 +72,7 @@ test("Ответ выводится как текст, доступ к исто�
     expect(request.method()).toBe("POST")
     expect(request.postDataJSON()).toEqual({
       question: "Куда сходить на творческое свидание?",
+      timeZone: expect.any(String),
     })
     expect(request.headers()["x-session-view"]).toBe(sessionView)
     attempts++
@@ -86,6 +87,8 @@ test("Ответ выводится как текст, доступ к исто�
               sources: [{ id: note.id, title }],
               partial: true,
               empty: false,
+              timeZone: "Europe/Moscow",
+              historyTruncated: false,
             },
     })
   })
@@ -136,9 +139,116 @@ test("Ответ выводится как текст, доступ к исто�
   ).toBe(204)
   await source.reload()
   await expect(source.getByText("Запись недоступна")).toBeVisible()
+  await page.getByRole("link", { name: /настройк/i }).click()
+  await page.goBack()
+  await expect(page.getByLabel("Ваш вопрос")).toHaveValue("")
+  await expect(page.getByText(answer)).toHaveCount(0)
   await page.reload()
   await expect(page.getByLabel("Ваш вопрос")).toHaveValue("")
   await expect(page.getByText(answer)).toHaveCount(0)
+})
+
+test("Продолжение передаётся без изменений и сбрасывается при отзыве", async ({
+  account,
+}) => {
+  const { page } = account
+  const continuation = {
+    turns: [{ question: "Куда сходить?", answer: "Гончарная мастерская" }],
+    signature: "signed-context",
+  }
+  let attempts = 0
+  await page.route("/api/assistant", async (route) => {
+    attempts++
+    const request = route.request().postDataJSON()
+    expect(request.timeZone).toEqual(expect.any(String))
+    expect(request.question).toBe(
+      attempts === 1 ? "Куда сходить?" : "Что взять с собой?"
+    )
+    if (attempts === 1) expect(request.continuation).toBeUndefined()
+    else expect(request.continuation).toEqual(continuation)
+    const headers = {
+      "X-Session-View": route.request().headers()["x-session-view"],
+    }
+    if (attempts === 1) {
+      await route.fulfill({
+        headers,
+        json: {
+          answer: "Гончарная мастерская",
+          sources: [],
+          empty: false,
+          partial: false,
+          timeZone: "Europe/Moscow",
+          historyTruncated: true,
+          continuation,
+        },
+      })
+    } else {
+      await route.fulfill({
+        headers,
+        status: 409,
+        json: { code: "CONTEXT_CHANGED" },
+      })
+    }
+  })
+  await page.goto("/assistant")
+  await page.getByLabel("Ваш вопрос").fill("Куда сходить?")
+  await page.getByRole("button", { name: "Спросить" }).click()
+  await expect(page.getByText("Гончарная мастерская")).toBeVisible()
+  await expect(page.getByText(/Контекст диалога сокращён/)).toBeVisible()
+  await page.getByLabel("Ваш вопрос").fill("Что взять с собой?")
+  await page.getByRole("button", { name: "Спросить" }).click()
+  await expect(page.getByRole("alert")).toContainText("Начните новый диалог")
+  await expect(page.getByText("Гончарная мастерская")).toHaveCount(0)
+  await expect(page.getByText("Куда сходить?", { exact: true })).toHaveCount(0)
+  await expect(page.getByLabel("Ваш вопрос")).toHaveValue("")
+  expect(attempts).toBe(2)
+})
+
+test("Два ответа остаются в диалоге до истечения сессии", async ({
+  account,
+}) => {
+  const { page } = account
+  const turns: { question: string; answer: string }[] = []
+  await page.route("/api/assistant", async (route) => {
+    const request = route.request()
+    const { question, continuation } = request.postDataJSON()
+    if (turns.length) expect(continuation.turns).toEqual(turns)
+    if (turns.length === 2) {
+      await route.fulfill({ status: 401, json: { code: "AUTH_REQUIRED" } })
+      return
+    }
+    const answer = turns.length
+      ? "Захватите фартук"
+      : "Попробуйте гончарную мастерскую"
+    turns.push({ question, answer })
+    await route.fulfill({
+      headers: { "X-Session-View": request.headers()["x-session-view"] },
+      json: {
+        answer,
+        sources: [],
+        empty: false,
+        partial: false,
+        timeZone: "Europe/Moscow",
+        historyTruncated: false,
+        continuation: { turns, signature: "synthetic" },
+      },
+    })
+  })
+  await page.goto("/assistant")
+  const replies = page.getByRole("region", { name: "Ответ ассистента" })
+  for (const [index, question] of [
+    "Куда сходить?",
+    "Что взять?",
+    "Когда?",
+  ].entries()) {
+    await page.getByLabel("Ваш вопрос").fill(question)
+    await page.getByRole("button", { name: "Спросить" }).click()
+    if (index < 2) await expect(replies).toHaveCount(index + 1)
+  }
+  await expect(
+    page.getByRole("button", { name: "Перезагрузить страницу" })
+  ).toBeVisible()
+  await expect(replies).toHaveCount(0)
 })
 
 test("Смена сессии скрывает вопрос и поздний ответ", async ({ account }) => {
@@ -159,6 +269,8 @@ test("Смена сессии скрывает вопрос и поздний о
         sources: [],
         empty: false,
         partial: false,
+        timeZone: "Europe/Moscow",
+        historyTruncated: false,
       },
     })
   })
@@ -194,7 +306,14 @@ test("Пустой результат поиска по части записе�
       headers: {
         "X-Session-View": route.request().headers()["x-session-view"],
       },
-      json: { answer: "", sources: [], empty, partial: true },
+      json: {
+        answer: "",
+        sources: [],
+        empty,
+        partial: true,
+        timeZone: "Europe/Moscow",
+        historyTruncated: false,
+      },
     })
   )
   await page.goto("/assistant")
@@ -206,9 +325,10 @@ test("Пустой результат поиска по части записе�
   ).toBeVisible()
   await expect(page.getByText(/Запрос к модели не отправлен/)).toHaveCount(0)
   empty = false
+  await page.getByLabel("Ваш вопрос").fill("Уточните")
   await submit.click()
   await expect(page.getByText(/Запрос к модели не отправлен/)).toBeVisible()
-  await expect(page.getByText(/совпадений нет/)).toHaveCount(0)
+  await expect(page.getByText(/совпадений нет/)).toBeVisible()
 })
 
 test("Разрешение записи сохраняется отдельно от секретности", async ({

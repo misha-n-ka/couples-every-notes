@@ -5,6 +5,7 @@ import { registerHooks } from "node:module"
 import { drizzle } from "drizzle-orm/node-postgres"
 import { Pool } from "pg"
 
+import type { AssistantContinuation } from "../../lib/assistant.ts"
 import type { PrivateNoteInput } from "../../lib/private-note.ts"
 
 async function loadNotes(client: Pool) {
@@ -19,14 +20,34 @@ async function loadNotes(client: Pool) {
         return { url: "data:text/javascript,export {}", shortCircuit: true }
       if (specifier === "./auth")
         return {
-          url: "data:text/javascript,export const db = globalThis.aiTestDb; export const getVerifiedSession = async headers => ({identity:{sessionView:headers.get('X-Session-View')}})",
+          url:
+            "data:text/javascript," +
+            encodeURIComponent(`
+            import {createHmac, randomBytes} from 'node:crypto'
+            const key = randomBytes(32)
+            export const db = globalThis.aiTestDb
+            export const getVerifiedSession = async headers => ({identity:{sessionView:headers.get('X-Session-View')}})
+            export const signAssistantContext = payload => createHmac('sha256',key).update(payload).digest('base64url')
+          `),
           shortCircuit: true,
         }
       if (specifier === "./ai-gateway")
         return {
-          url: "data:text/javascript,export const isGatewayConfigured = () => true; export const requestCompletion = async () => ({answer:'ok',sources:[1],empty:false,partial:false})",
+          url:
+            "data:text/javascript," +
+            encodeURIComponent(`
+            export class GatewayError extends Error {}
+            export const gatewayModel = () => 'synthetic'
+            export const requestIntent = async () => ({intent:'ideas'})
+            export const requestCompletion = async () => ({answer:'ok',sources:[1],empty:false,partial:false})
+          `),
           shortCircuit: true,
         }
+      if (specifier === "@/lib/assistant-period")
+        return next(
+          new URL("../../lib/assistant-period.ts", import.meta.url).href,
+          context
+        )
       if (specifier === "./schema" || specifier === "./notes")
         return next(specifier + ".ts", context)
       return next(specifier, context)
@@ -169,16 +190,23 @@ export async function checkAiAccess(databaseURL: string) {
     await categories(solo, 15)
     await expectNotes(solo, ["solo"])
 
-    const ask = (userId: string) =>
+    const ask = (userId: string, continuation?: AssistantContinuation) =>
       askAssistant(
         { ...identity(userId), sessionView: userId },
         new Headers({ "X-Session-View": userId }),
-        "Какие есть идеи?"
+        {
+          question: "Какие есть идеи?",
+          timeZone: "Europe/Moscow",
+          continuation,
+        }
       )
     const attempts = await Promise.all(Array.from({ length: 12 }, () => ask(a)))
     assert.equal(attempts.filter((result) => result.status === 200).length, 6)
     assert.equal(attempts.filter((result) => result.status === 429).length, 6)
-    assert.equal((await ask(b)).status, 200)
+    const first = await ask(b)
+    assert.ok(first.status === 200 && first.body.continuation)
+    const next = await ask(b, first.body.continuation)
+    assert.ok(next.status === 200 && next.body.continuation)
     assert.equal((await ask(a)).status, 429)
     await client.query(
       "UPDATE ai_settings SET window_started_at = now() - interval '61 seconds' WHERE user_id = $1",
@@ -201,6 +229,8 @@ export async function checkAiAccess(databaseURL: string) {
       200
     )
     assert.equal((await getNote(b, sharedId))?.aiAllowed, false)
+    const stale = await ask(b, next.body.continuation)
+    assert.ok(stale.status === 409 && stale.code === "CONTEXT_CHANGED")
     await expectNotes(a, ["personal", "appointment", "date"])
     await expectNotes(b, ["partner", "partner event", "date"])
     await categories(a, 2)

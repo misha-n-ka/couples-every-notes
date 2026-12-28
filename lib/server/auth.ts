@@ -126,6 +126,13 @@ export async function getVerifiedSession(headers: Headers) {
   }
 }
 
+export function signAssistantContext(payload: string) {
+  return createHmac("sha256", secret)
+    .update("couples:assistant-context:v1:")
+    .update(payload)
+    .digest("base64url")
+}
+
 export async function revokeSession(userId: string, sessionId: string) {
   await db
     .delete(schema.session)

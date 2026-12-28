@@ -117,14 +117,23 @@ export function listNotes(userId: string, view: NoteView) {
   })
 }
 
-export function listAssistantNotes(userId: string) {
+export async function listAssistantNotes(userId: string) {
+  return (await getAssistantSnapshot(userId)).notes
+}
+
+export function getAssistantSnapshot(userId: string) {
   return db.transaction(
     async (tx) => {
       const [settings] = await tx
-        .select()
+        .select({
+          privateNotes: aiSettings.privateNotes,
+          privateEvents: aiSettings.privateEvents,
+          sharedNotes: aiSettings.sharedNotes,
+          sharedEvents: aiSettings.sharedEvents,
+        })
         .from(aiSettings)
         .where(eq(aiSettings.userId, userId))
-      if (!settings) return []
+      if (!settings) return { settings: null, notes: [] }
 
       const personal = eq(notes.visibility, "private")
       const shared = eq(notes.visibility, "shared")
@@ -140,10 +149,10 @@ export function listAssistantNotes(userId: string) {
           ? and(shared, isNotNull(notes.schedule))
           : undefined
       )
-      if (!allowed) return []
+      if (!allowed) return { settings, notes: [] }
 
       await setNoteAccess(tx, userId)
-      return tx
+      const rows = await tx
         .select({
           id: notes.id,
           title: notes.title,
@@ -164,6 +173,7 @@ export function listAssistantNotes(userId: string) {
         )
         .orderBy(notes.id)
         .limit(1001)
+      return { settings, notes: rows }
     },
     { isolationLevel: "repeatable read", accessMode: "read only" }
   )

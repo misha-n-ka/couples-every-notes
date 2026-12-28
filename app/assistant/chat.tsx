@@ -12,7 +12,11 @@ import {
 } from "@/lib/assistant"
 import { getSessionIssue, ReloadSession } from "../session-error"
 
-const example = "Куда сходить на творческое свидание?"
+const examples = [
+  "Куда сходить на творческое свидание?",
+  "Какие планы на этой неделе?",
+  "Какие события пересекаются завтра?",
+]
 const unavailable = "Не удалось получить ответ. Попробуйте ещё раз."
 const uuid = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i
 
@@ -23,6 +27,16 @@ function validResult(
     typeof value?.answer === "string" &&
     typeof value.partial === "boolean" &&
     typeof value.empty === "boolean" &&
+    typeof value.timeZone === "string" &&
+    typeof value.historyTruncated === "boolean" &&
+    (value.continuation === undefined ||
+      (typeof value.continuation?.signature === "string" &&
+        Array.isArray(value.continuation.turns) &&
+        value.continuation.turns.every(
+          (turn) =>
+            typeof turn?.question === "string" &&
+            typeof turn.answer === "string"
+        ))) &&
     Array.isArray(value.sources) &&
     value.sources.every(
       (source) =>
@@ -35,17 +49,23 @@ function validResult(
 
 export function AssistantChat({ sessionView }: { sessionView: string }) {
   const [question, setQuestion] = useState("")
-  const [result, setResult] = useState<AssistantResponse | null>(null)
+  const [dialog, setDialog] = useState<
+    { question: string; result: AssistantResponse }[]
+  >([])
   const [pending, setPending] = useState(false)
   const [expired, setExpired] = useState(false)
   const [error, setError] = useState("")
   const request = useRef<AbortController | null>(null)
 
+  const latest = useRef<HTMLElement>(null)
+
   useEffect(() => () => request.current?.abort(), [])
+  useEffect(() => {
+    latest.current?.scrollIntoView({ block: "nearest" })
+  }, [dialog.length])
 
   function edit(value: string) {
     setQuestion(value)
-    setResult(null)
     setError("")
   }
 
@@ -54,31 +74,48 @@ export function AssistantChat({ sessionView }: { sessionView: string }) {
     if (!value || request.current || expired) return
     const controller = new AbortController()
     request.current = controller
-    setResult(null)
     setError("")
     setPending(true)
     try {
+      const timeZone =
+        Intl.DateTimeFormat().resolvedOptions().timeZone || "Europe/Moscow"
+      const continuation = dialog.at(-1)?.result.continuation
       const response = await fetch("/api/assistant", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           "X-Session-View": sessionView,
         },
-        body: JSON.stringify({ question: value } satisfies AssistantRequest),
+        body: JSON.stringify({
+          question: value,
+          timeZone,
+          ...(continuation ? { continuation } : {}),
+        } satisfies AssistantRequest),
         cache: "no-store",
         signal: controller.signal,
       })
       if (controller.signal.aborted) return
       if (getSessionIssue(response, sessionView) === "invalid") {
         setQuestion("")
+        setDialog([])
         setExpired(true)
         return
       }
       if (!response.ok) {
         const retryAfter = response.headers.get("Retry-After")
-        if (response.status === 409)
-          setError("Доступные записи изменились. Повторите вопрос.")
-        else if (
+        if (response.status === 409) {
+          const body: { code?: string } = await response
+            .json()
+            .catch(() => ({}))
+          if (controller.signal.aborted) return
+          if (body.code === "CONTEXT_CHANGED") {
+            setDialog([])
+            setQuestion("")
+            setError(
+              "Доступные записи или контекст изменились. Начните новый диалог."
+            )
+          } else setError(unavailable)
+        } else if (
           response.status === 429 &&
           retryAfter &&
           /^\d+$/.test(retryAfter)
@@ -95,7 +132,8 @@ export function AssistantChat({ sessionView }: { sessionView: string }) {
         !validResult(body)
       )
         throw new Error("INVALID_RESPONSE")
-      setResult(body)
+      setDialog((current) => [...current, { question: value, result: body }])
+      setQuestion("")
     } catch {
       if (!controller.signal.aborted) setError(unavailable)
     } finally {
@@ -116,8 +154,8 @@ export function AssistantChat({ sessionView }: { sessionView: string }) {
   return (
     <div className="grid min-w-0 gap-6">
       <p className="text-sm leading-relaxed text-muted-foreground">
-        Для ответа ассистент передаёт вопрос и разрешённые записи поставщику
-        модели через Timeweb. Выбрать категории можно в{" "}
+        Для ответа ассистент передаёт вопрос, контекст диалога и разрешённые
+        записи поставщику модели через Timeweb. Выбрать категории можно в{" "}
         <Link
           href="/settings"
           prefetch={false}
@@ -127,49 +165,26 @@ export function AssistantChat({ sessionView }: { sessionView: string }) {
         </Link>
         .
       </p>
-      <form className="grid min-w-0 gap-3" onSubmit={submit}>
-        <label htmlFor="assistant-question" className="font-medium">
-          Ваш вопрос
-        </label>
-        <Textarea
-          id="assistant-question"
-          value={question}
-          onChange={(event) => edit(event.target.value)}
-          maxLength={questionLimit}
-          required
-          disabled={pending}
-          placeholder="Напишите вопрос"
-          className="min-h-28"
-        />
-        <Button
-          type="button"
-          variant="link"
-          className="h-auto min-h-11 justify-self-start px-0 text-left whitespace-normal underline"
-          disabled={pending}
-          onClick={() => edit(example)}
-        >
-          {example}
-        </Button>
-        <Button
-          type="submit"
-          disabled={!question.trim() || pending}
-          className="min-h-11 justify-self-start"
-        >
-          {error ? "Повторить" : "Спросить"}
-        </Button>
-      </form>
-      {pending && <p role="status">Ищем ответ…</p>}
-      {error && (
-        <p role="alert" className="text-destructive">
-          {error}
-        </p>
-      )}
-      <div aria-live="polite">
-        {result && (
+      <div aria-live="polite" className="grid min-w-0 gap-5 empty:hidden">
+        {dialog.map(({ question: asked, result }, index) => (
           <section
+            ref={index === dialog.length - 1 ? latest : undefined}
+            key={index}
             aria-label="Ответ ассистента"
             className="grid min-w-0 gap-3 border-t pt-5"
           >
+            <p className="wrap-anywhere whitespace-pre-wrap">
+              <strong className="block">Вы</strong>
+              {asked}
+            </p>
+            <p className="text-sm text-muted-foreground">
+              Часовой пояс — {result.timeZone}
+            </p>
+            {result.historyTruncated && (
+              <p role="status">
+                Контекст диалога сокращён. Ранние сообщения не учитываются.
+              </p>
+            )}
             {result.partial && (
               <p role="status">
                 {result.answer || result.empty
@@ -210,8 +225,49 @@ export function AssistantChat({ sessionView }: { sessionView: string }) {
               </div>
             )}
           </section>
-        )}
+        ))}
       </div>
+      <form className="grid min-w-0 gap-3" onSubmit={submit}>
+        <label htmlFor="assistant-question" className="font-medium">
+          Ваш вопрос
+        </label>
+        <Textarea
+          id="assistant-question"
+          value={question}
+          onChange={(event) => edit(event.target.value)}
+          maxLength={questionLimit}
+          required
+          disabled={pending}
+          placeholder="Напишите вопрос"
+          className="min-h-28"
+        />
+        {!dialog.length &&
+          examples.map((example) => (
+            <Button
+              key={example}
+              type="button"
+              variant="link"
+              className="h-auto min-h-11 justify-self-start px-0 text-left whitespace-normal underline"
+              disabled={pending}
+              onClick={() => edit(example)}
+            >
+              {example}
+            </Button>
+          ))}
+        <Button
+          type="submit"
+          disabled={!question.trim() || pending}
+          className="min-h-11 justify-self-start"
+        >
+          {error && question.trim() ? "Повторить" : "Спросить"}
+        </Button>
+      </form>
+      {pending && <p role="status">Ищем ответ…</p>}
+      {error && (
+        <p role="alert" className="text-destructive">
+          {error}
+        </p>
+      )}
     </div>
   )
 }
