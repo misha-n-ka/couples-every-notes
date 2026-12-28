@@ -86,24 +86,30 @@ test("Конфликт пагинации обновляет диалог и с�
   account,
 }) => {
   const { page } = account
-  let reads = 0
+  let conflict = false
+  let reloads = 0
   await page.route("**/api/assistant/history*", async (route) => {
     const request = route.request()
     const headers = { "X-Session-View": request.headers()["x-session-view"] }
-    if (request.url().includes("?before="))
+    const cursor = new URL(request.url()).searchParams.get("before")
+    if (cursor !== null) {
+      expect(cursor).toBe("1")
+      expect(conflict).toBe(false)
+      conflict = true
       return route.fulfill({ status: 409, headers })
-    reads++
+    }
+    if (conflict) reloads++
     await route.fulfill({
       headers: {
         ...headers,
-        "X-Dialog-Version": String(reads),
+        "X-Dialog-Version": conflict ? "2" : "1",
         "X-Assistant-Context": "access.content",
       },
       json: {
-        before: reads === 1 ? "1" : null,
+        before: conflict ? null : "1",
         dialog: [
           {
-            question: reads === 1 ? "Старый вопрос" : "Новый вопрос",
+            question: conflict ? "Новый вопрос" : "Старый вопрос",
             result: {
               answer: "Ответ",
               sources: [],
@@ -119,6 +125,7 @@ test("Конфликт пагинации обновляет диалог и с�
   })
   await page.goto("/assistant")
   const input = page.getByLabel("Ваш вопрос")
+  await expect(page.getByRole("log")).toContainText("Старый вопрос")
   await input.fill("Черновик")
   await page
     .getByRole("button", { name: "Показать предыдущие сообщения" })
@@ -126,7 +133,7 @@ test("Конфликт пагинации обновляет диалог и с�
   await expect(page.getByRole("log")).toContainText("Новый вопрос")
   await expect(page.getByRole("log")).not.toContainText("Старый вопрос")
   await expect(input).toHaveValue("Черновик")
-  expect(reads).toBe(2)
+  expect(reloads).toBe(1)
 })
 
 test("Ответ выводится как текст, доступ к источнику проверяется заново", async ({
@@ -465,8 +472,9 @@ test("Смена сессии без оповещения скрывает им�
   await page.goto("/assistant")
   const displayName = page.getByText("E2E User", { exact: true })
   await expect(displayName).toBeVisible()
-  await account.reauthenticate()
   const question = page.getByLabel("Ваш вопрос")
+  await expect(question).toBeEditable()
+  await account.reauthenticate()
   await question.fill("Какие планы на завтра?")
   const response = page.waitForResponse("/api/assistant")
   await question.press("Enter")
