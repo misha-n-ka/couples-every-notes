@@ -32,6 +32,7 @@ const state = {
   revokeOnRead: 0,
   reserved: true,
   configuration: {
+    TIMEWEB_AI_BASE_URL: undefined as string | undefined,
     TIMEWEB_AI_TOKEN: "synthetic-token",
     TIMEWEB_AI_MODEL: "synthetic-model",
   },
@@ -132,6 +133,7 @@ beforeEach(() => {
   state.calls = []
   state.revokeOnRead = 0
   state.reserved = true
+  state.configuration.TIMEWEB_AI_BASE_URL = undefined
   state.configuration.TIMEWEB_AI_MODEL = "synthetic-model"
 })
 
@@ -464,6 +466,50 @@ test("only numbers from the sent portion can be cited", async (t) => {
   const response = await POST(request())
   assert.ok(sentCount > 0 && sentCount < state.notes.length)
   assert.equal(response.status, 502)
+})
+
+test("both gateway calls use the configured Timeweb API version", async (t) => {
+  const fetch = t.mock.method(
+    globalThis,
+    "fetch",
+    async (_url: string | URL | Request, options?: RequestInit) =>
+      gatewayInput(options).notes ? completion("Try pottery", [1]) : intent()
+  )
+  for (const [base, version] of [
+    ["https://api.timeweb.ai/v1", "v1"],
+    ["https://api.timeweb.ai/v2/", "v2"],
+  ]) {
+    state.configuration.TIMEWEB_AI_BASE_URL = base
+    const url = `https://api.timeweb.ai/${version}/chat/completions`
+    assert.equal((await POST(request())).status, 200)
+    assert.deepEqual(
+      fetch.mock.calls.map((call) => call.arguments[0]),
+      [url, url]
+    )
+    fetch.mock.resetCalls()
+  }
+})
+
+test("invalid gateway bases fail before quota and network access", async (t) => {
+  state.reserved = false
+  const fetch = t.mock.method(globalThis, "fetch", async () => {
+    throw Error("unexpected network")
+  })
+  for (const base of [
+    "",
+    "http://api.timeweb.ai/v1",
+    "https://api.timeweb.ai.example.invalid/v1",
+    "https://api.timeweb.ai@example.invalid/v1",
+    "https://api.timeweb.ai/v1/chat/completions",
+    "https://api.timeweb.ai/v1?redirect=1",
+    "https://api.timeweb.ai/v1#fragment",
+  ]) {
+    state.configuration.TIMEWEB_AI_BASE_URL = base
+    const response = await POST(request())
+    assert.equal(response.status, 503)
+    assert.deepEqual(await response.json(), { code: "ASSISTANT_UNAVAILABLE" })
+  }
+  assert.equal(fetch.mock.callCount(), 0)
 })
 
 test("missing model configuration fails without a network request", async (t) => {
