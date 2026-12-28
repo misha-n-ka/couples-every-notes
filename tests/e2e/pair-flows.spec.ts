@@ -223,12 +223,29 @@ test("A–B: ссылка, отмена, две независимые пары 
       .getByRole("button", { name: "Редактировать заметку «Вместе»" })
       .click()
     const edit = second.getByRole("dialog", { name: "Редактировать заметку" })
+    await expect(
+      edit.getByRole("switch", { name: "Разрешить ассистенту" })
+    ).toBeChecked()
+    await expect(edit.getByText(/Действует для обоих участников/)).toBeVisible()
+    const revoked = await a.context.request.patch(url, {
+      headers: await sessionHeaders(a),
+      data: {
+        aiAllowed: false,
+        schedule: { kind: "all-day", date: "2026-12-28" },
+      },
+    })
+    expect(revoked.status()).toBe(200)
     await edit.getByLabel("Название").fill("Наш план")
     await edit.getByRole("button", { name: "Сохранить заметку" }).click()
     await expect(edit).toBeHidden()
     await a.reauthenticate()
     await b.reauthenticate()
     for (const member of [a, b]) {
+      const current = await member.context.request.get(url)
+      expect((await current.json()).note).toMatchObject({
+        aiAllowed: false,
+        schedule: { kind: "all-day", date: "2026-12-28" },
+      })
       await member.page.goto("/")
       await expect(
         member.page

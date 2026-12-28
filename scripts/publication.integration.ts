@@ -75,6 +75,7 @@ const input = (extra: Partial<PrivateNoteInput> = {}): PrivateNoteInput => ({
   link: null,
   visibility: "private",
   isSecret: false,
+  aiAllowed: true,
   schedule: null,
   ...extra,
 })

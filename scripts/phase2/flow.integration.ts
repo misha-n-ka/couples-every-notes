@@ -729,6 +729,7 @@ test("private notes are scoped to the verified session and first writes are atom
         link,
         visibility: "private",
         isSecret: true,
+        aiAllowed: true,
         schedule: null,
         canEdit: true,
       }

@@ -3,6 +3,7 @@ import {
   boolean,
   check,
   index,
+  integer,
   jsonb,
   pgTable,
   text,
@@ -25,6 +26,18 @@ export const user = pgTable("user", {
   updatedAt: timestamp("updated_at", { withTimezone: true })
     .defaultNow()
     .notNull(),
+})
+
+export const aiSettings = pgTable("ai_settings", {
+  userId: text("user_id")
+    .primaryKey()
+    .references(() => user.id, { onDelete: "cascade" }),
+  privateNotes: boolean("private_notes").default(false).notNull(),
+  privateEvents: boolean("private_events").default(false).notNull(),
+  sharedNotes: boolean("shared_notes").default(false).notNull(),
+  sharedEvents: boolean("shared_events").default(false).notNull(),
+  windowStartedAt: timestamp("window_started_at", { withTimezone: true }),
+  requestCount: integer("request_count").default(0).notNull(),
 })
 
 export const account = pgTable(
@@ -165,6 +178,7 @@ export const notes = pgTable(
       .default("private")
       .notNull(),
     isSecret: boolean("is_secret").default(true).notNull(),
+    aiAllowed: boolean("ai_allowed").default(true).notNull(),
     title: text("title").notNull(),
     description: text("description").notNull(),
     link: text("link"),
