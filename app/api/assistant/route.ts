@@ -1,6 +1,7 @@
 import { questionLimit, type AssistantContinuation } from "@/lib/assistant"
 import { GatewayError } from "@/lib/server/ai-gateway"
-import { askAssistant } from "@/lib/server/assistant"
+import { dialogVersion, writeDialog } from "@/lib/server/assistant-history"
+import { askAssistant, signHistory } from "@/lib/server/assistant"
 import {
   authOrigin,
   getVerifiedSession,
@@ -82,13 +83,45 @@ export async function POST(request: Request) {
       "continuation" in value ? value.continuation : undefined
     if (continuation !== undefined && !validContinuation(continuation))
       return error("INVALID_INPUT", 422)
+    const version = await dialogVersion(identity)
+    if (!version) return error("AUTH_REQUIRED", 401)
+    const expected = request.headers.get("X-Dialog-Version")
+    if (expected && expected !== version) return error("DIALOG_CHANGED", 409)
     const result = await askAssistant(
       identity,
       request.headers,
+      version,
       { question, timeZone, continuation },
       request.signal
     )
-    if (result.status === 200) return Response.json(result.body, { headers })
+    if (result.status === 200) {
+      if (request.signal.aborted) return error("ASSISTANT_UNAVAILABLE", 503)
+      const saved = await writeDialog(identity, version, {
+        question,
+        result: result.body,
+        contextId: result.contextId,
+      })
+      if (saved.status === 429) {
+        headers.set("Retry-After", "60")
+        return error("ASSISTANT_RATE_LIMITED", 429)
+      }
+      if (saved.status === 401) return error("AUTH_REQUIRED", 401)
+      if (saved.status === 409) return error("DIALOG_CHANGED", 409)
+      headers.set("X-Dialog-Version", saved.version)
+      const next = result.body.continuation
+      if (next)
+        next.signature = signHistory(
+          identity,
+          result.contextId,
+          saved.version,
+          timeZone,
+          next.turns
+        )
+      headers.set("X-Assistant-Context", result.contextId)
+      return Response.json(result.body, { headers })
+    }
+    if (result.status === 409 && "contextId" in result)
+      headers.set("X-Assistant-Context", result.contextId)
     if (result.status === 409) headers.set("X-Session-View", result.sessionView)
     if (result.status === 429) headers.set("Retry-After", "60")
     return error(result.code, result.status)

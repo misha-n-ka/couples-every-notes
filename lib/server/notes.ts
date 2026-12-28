@@ -7,6 +7,7 @@ import {
   eq,
   exists,
   gt,
+  inArray,
   isNotNull,
   isNull,
   lte,
@@ -16,6 +17,7 @@ import {
 import { alias } from "drizzle-orm/pg-core"
 
 import type { NotePatch, NoteView, PrivateNoteInput } from "@/lib/private-note"
+import { eraseDialogs } from "@/lib/server/assistant-history"
 import { db } from "./auth"
 import {
   aiSettings,
@@ -126,6 +128,7 @@ export function getAssistantSnapshot(userId: string) {
     async (tx) => {
       const [settings] = await tx
         .select({
+          accessRevision: aiSettings.accessRevision,
           privateNotes: aiSettings.privateNotes,
           privateEvents: aiSettings.privateEvents,
           sharedNotes: aiSettings.sharedNotes,
@@ -381,6 +384,29 @@ export function updateNote(identity: Identity, id: string, input: NotePatch) {
       .where(eq(notes.id, id))
       .returning(noteFields)
     if (!note) throw new Error("NOTE_WRITE_UNCONFIRMED")
+    if (
+      existing.aiAllowed &&
+      !existing.isSecret &&
+      (!note.aiAllowed || note.isSecret)
+    ) {
+      // После записи под RLS возвращаем роль приложения для отзыва доступа и удаления истории.
+      await tx.execute(sql`set local role none`)
+      const readers =
+        existing.visibility === "shared" && pair
+          ? [pair.ownerProfileId, pair.partnerProfileId]
+          : [profile.id]
+      const owners = (
+        await tx
+          .select({ id: profiles.authUserId })
+          .from(profiles)
+          .where(inArray(profiles.id, readers))
+      ).map((row) => row.id)
+      await tx
+        .update(aiSettings)
+        .set({ accessRevision: sql`${aiSettings.accessRevision} + 1` })
+        .where(inArray(aiSettings.userId, owners))
+      await eraseDialogs(tx, owners)
+    }
     return { status: 200, note: { ...note, canEdit: true } } as const
   })
 }

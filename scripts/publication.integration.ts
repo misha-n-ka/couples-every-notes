@@ -35,6 +35,8 @@ const hooks = registerHooks({
       return { url: "test:server-only", shortCircuit: true }
     if (specifier === "./auth")
       return { url: "test:auth-db", shortCircuit: true }
+    if (specifier === "@/lib/server/assistant-history")
+      return next("./assistant-history.ts", context)
     if (specifier === "./schema") return next("./schema.ts", context)
     return next(specifier, context)
   },

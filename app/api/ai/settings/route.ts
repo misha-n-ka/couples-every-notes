@@ -1,6 +1,11 @@
 import { and, eq, gt, sql } from "drizzle-orm"
 
-import { aiCategories, type AiSettings } from "@/lib/ai-settings"
+import {
+  aiCategories,
+  type AiCategory,
+  type AiSettings,
+} from "@/lib/ai-settings"
+import { eraseDialogs } from "@/lib/server/assistant-history"
 import {
   authOrigin,
   db,
@@ -90,11 +95,33 @@ export async function PATCH(request: Request) {
       if (!active) return
 
       const change = { [category]: enabled }
-      const [saved] = await tx
-        .insert(aiSettings)
-        .values({ userId: identity.userId, ...change })
-        .onConflictDoUpdate({ target: aiSettings.userId, set: change })
-        .returning(fields)
+      const field = fields[category as AiCategory]
+      const [saved] = enabled
+        ? await tx
+            .insert(aiSettings)
+            .values({ userId: identity.userId, ...change })
+            .onConflictDoUpdate({
+              target: aiSettings.userId,
+              setWhere: eq(field, false),
+              set: change,
+            })
+            .returning(fields)
+        : await tx
+            .update(aiSettings)
+            .set({
+              ...change,
+              accessRevision: sql`${aiSettings.accessRevision} + 1`,
+            })
+            .where(and(eq(aiSettings.userId, identity.userId), eq(field, true)))
+            .returning(fields)
+      if (!saved) {
+        const [current] = await tx
+          .select(fields)
+          .from(aiSettings)
+          .where(eq(aiSettings.userId, identity.userId))
+        return current ?? disabled
+      }
+      await eraseDialogs(tx, [identity.userId])
       return saved
     })
     if (!settings) return error("AUTH_REQUIRED", 401)

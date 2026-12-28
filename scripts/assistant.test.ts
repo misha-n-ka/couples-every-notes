@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { reconcileDialog } from "../lib/assistant.ts"
 import { beforeEach, test } from "node:test"
 // @ts-expect-error registerHooks was added after @types/node 20.
 import { registerHooks } from "node:module"
@@ -20,10 +21,14 @@ const note = {
   url: "https://private.invalid",
 }
 const state = {
+  history: new Map<string, unknown[]>(),
+  version: 1,
+  signingGeneration: 1,
   identity: identity as typeof identity | null,
   notes: [note],
   calls: [] as string[],
   settings: {
+    accessRevision: 0,
     privateNotes: true,
     privateEvents: true,
     sharedNotes: true,
@@ -53,9 +58,11 @@ const hooks = registerHooks({
       return { url: "test:assistant-config", shortCircuit: true }
     if (specifier === "server-only")
       return { url: "test:server-only", shortCircuit: true }
+    if (specifier === "@/lib/server/assistant-history")
+      return { url: "test:history", shortCircuit: true }
     if (specifier === "@/lib/server/auth" || specifier === "./auth")
       return { url: "test:assistant-auth", shortCircuit: true }
-    if (specifier === "./notes")
+    if (specifier === "./notes" || specifier === "@/lib/server/notes")
       return { url: "test:assistant-notes", shortCircuit: true }
     if (specifier.startsWith("@/"))
       return next(
@@ -74,6 +81,26 @@ const hooks = registerHooks({
       c: unknown
     ) => { source?: string | Uint8Array; [key: string]: unknown }
   ) {
+    if (url === "test:history")
+      return {
+        format: "module",
+        shortCircuit: true,
+        source: `
+        const state = globalThis.assistantTest
+        export const dialogVersion = async () => String(state.version)
+        export const writeDialog = async ({ userId }, version, entry) => {
+          if (version !== String(state.version)) return {status:409}
+          const rows = state.history.get(userId) ?? []
+          if (entry) {
+            const {continuation, ...result} = entry.result
+            rows.unshift({...entry, id: BigInt(state.version), result: {...result, turnCount: continuation?.turns.length ?? 0}})
+          }
+          state.history.set(userId, entry ? rows : [])
+          return {status:200, version: String(++state.version)}
+        }
+        export const readDialogPage = async (id, before) => (state.history.get(id) ?? []).filter(row => !before || row.id <= before)
+      `,
+      }
     if (url === "test:assistant-config")
       return {
         format: "module",
@@ -89,7 +116,7 @@ const hooks = registerHooks({
         source: `
       const state = globalThis.assistantTest
       import { createHmac } from "node:crypto"
-      export const signAssistantContext = (payload) => createHmac("sha256", "synthetic-test-key").update(payload).digest("base64url")
+      export const signAssistantContext = (payload) => createHmac("sha256", "synthetic-test-key" + state.signingGeneration).update(payload).digest("base64url")
       export const authOrigin = ${JSON.stringify(origin)}
       export const privateHeaders = () => new Headers({ "Cache-Control": "private, no-store" })
       export const getVerifiedSession = async () => ({ identity: state.identity })
@@ -119,12 +146,17 @@ const hooks = registerHooks({
   },
 })
 const { POST } = await import("../app/api/assistant/route.ts")
+const { GET, DELETE } = await import("../app/api/assistant/history/route.ts")
 hooks.deregister()
 
 beforeEach(() => {
+  state.history.clear()
+  state.version = 1
+  state.signingGeneration = 1
   state.identity = identity
   state.notes = [note]
   state.settings = {
+    accessRevision: 0,
     privateNotes: true,
     privateEvents: true,
     sharedNotes: true,
@@ -202,6 +234,226 @@ test("origin, session and strict input are checked before reading notes or conta
   )
   assert.deepEqual(state.calls, [])
   assert.equal(fetch.mock.callCount(), 0)
+})
+
+test("restoring a chat checks the session and current snapshot without calling the model", async (t) => {
+  const fetch = t.mock.method(globalThis, "fetch", async () => {
+    throw Error("unexpected network")
+  })
+  const check = (view = "view") =>
+    GET(
+      new Request(`${origin}/api/assistant/history`, {
+        headers: { "X-Session-View": view },
+      })
+    )
+  assert.equal((await check("other")).status, 409)
+  assert.equal(state.calls.length, 0)
+  state.notes = []
+  const key = "X-Assistant-Context"
+  const saved = (await POST(request())).headers.get(key)
+  assert.ok(saved)
+  const restored = await check()
+  assert.equal(restored.status, 200)
+  assert.equal(restored.headers.get(key), saved)
+  assert.equal(restored.headers.get("cache-control"), "private, no-store")
+  state.notes = [note]
+  const changed = await check()
+  assert.equal(changed.status, 200)
+  assert.notEqual(changed.headers.get(key), saved)
+  assert.equal(fetch.mock.callCount(), 0)
+})
+
+test("note changes keep answers but discard history, revocation clears both", async (t) => {
+  const inputs: Record<string, unknown>[] = []
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async (_url: string | URL | Request, options?: RequestInit) => {
+      const input = gatewayInput(options)
+      inputs.push(input)
+      return input.notes ? completion("Try pottery", [1]) : intent()
+    }
+  )
+  const first = await POST(request())
+  const result = await first.json()
+  const key = "X-Assistant-Context"
+  const previous = first.headers.get(key)
+  assert.ok(previous)
+  const dialog = [{ question: "Where?", result }]
+  const current = async () =>
+    (
+      await GET(
+        new Request(`${origin}/api/assistant/history`, {
+          headers: { "X-Session-View": "view" },
+        })
+      )
+    ).headers.get(key)
+  assert.equal(reconcileDialog(dialog, previous, await current()), dialog)
+  for (const notes of [
+    [],
+    [note, { ...note, id: "another" }],
+    [{ ...note, title: "Edited" }],
+  ]) {
+    state.notes = notes
+    const saved = reconcileDialog(dialog, previous, await current())
+    assert.equal(saved[0].result.answer, "Try pottery")
+    assert.equal(saved[0].result.continuation, undefined)
+    assert.equal(saved[0].contextReset, true)
+  }
+  const followUp = () =>
+    POST(
+      request(
+        JSON.stringify({
+          question: "What now?",
+          continuation: result.continuation,
+        }),
+        { [key]: previous }
+      )
+    )
+  assert.equal((await followUp()).status, 200)
+  assert.deepEqual(inputs[2].turns, [])
+  assert.deepEqual(inputs[3].turns, [])
+  state.settings.accessRevision++
+  state.notes = []
+  assert.deepEqual(reconcileDialog(dialog, previous, await current()), [])
+  assert.equal((await followUp()).status, 409)
+  assert.equal(inputs.length, 4)
+})
+
+function historyRequest(
+  method = "GET",
+  suffix = "",
+  version = String(state.version)
+) {
+  return new Request(origin + "/api/assistant/history" + suffix, {
+    method,
+    headers: {
+      origin,
+      "X-Session-View": state.identity?.sessionView ?? "view",
+      "X-Dialog-Version": version,
+    },
+  })
+}
+
+test("account history survives logout, isolates owners and deletes only the current version", async () => {
+  state.notes = []
+  for (let i = 1; i <= 32; i++)
+    assert.equal(
+      (await POST(request(JSON.stringify({ question: String(i) })))).status,
+      200
+    )
+  state.identity = null
+  assert.equal((await GET(historyRequest())).status, 401)
+  assert.equal((await DELETE(historyRequest("DELETE"))).status, 401)
+  state.identity = { ...identity, userId: "partner" }
+  assert.deepEqual((await (await GET(historyRequest())).json()).dialog, [])
+  state.identity = { ...identity, sessionId: "new", sessionView: "next" }
+  const page = await (await GET(historyRequest())).json()
+  assert.equal(page.dialog.length, 30)
+  assert.equal(page.dialog[0].question, "3")
+  const older = await (
+    await GET(historyRequest("GET", "?before=" + page.before))
+  ).json()
+  assert.equal(older.dialog.length, 2)
+  assert.equal(older.dialog[1].question, "2")
+  assert.equal(older.before, null)
+  assert.equal((await GET(historyRequest("GET", "?before=-1"))).status, 422)
+  const crossOrigin = historyRequest("DELETE")
+  crossOrigin.headers.set("origin", "https://other.invalid")
+  assert.equal((await DELETE(crossOrigin)).status, 403)
+  const stale = historyRequest("DELETE")
+  stale.headers.set("X-Session-View", "view")
+  assert.equal((await DELETE(stale)).status, 409)
+  assert.equal((await DELETE(historyRequest("DELETE", "", "1"))).status, 409)
+  assert.equal((await DELETE(historyRequest("DELETE"))).status, 204)
+  assert.deepEqual((await (await GET(historyRequest())).json()).dialog, [])
+})
+
+test("key rotation preserves readable and deletable history but resets continuation", async (t) => {
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async (_url: string | URL | Request, options?: RequestInit) =>
+      gatewayInput(options).notes ? completion("Try pottery", [1]) : intent()
+  )
+  const first = await POST(request())
+  assert.ok((await first.json()).continuation)
+  state.signingGeneration++
+  const restored = await GET(historyRequest())
+  assert.equal(restored.status, 200)
+  const { dialog } = await restored.json()
+  assert.equal(dialog[0].result.answer, "Try pottery")
+  assert.equal(dialog[0].contextReset, true)
+  assert.equal(dialog[0].result.continuation, undefined)
+  assert.equal((await DELETE(historyRequest("DELETE"))).status, 204)
+})
+
+test("clearing history during intent prevents a second call with deleted turns", async (t) => {
+  const provider = t.mock.method(
+    globalThis,
+    "fetch",
+    async (_url: string | URL | Request, options?: RequestInit) => {
+      const input = gatewayInput(options)
+      if (input.notes) return completion("Try pottery", [1])
+      if (Array.isArray(input.turns) && input.turns.length)
+        assert.equal((await DELETE(historyRequest("DELETE"))).status, 204)
+      return intent()
+    }
+  )
+  const { continuation } = await (await POST(request())).json()
+  const response = await POST(
+    request(JSON.stringify({ question: "When?", continuation }))
+  )
+  assert.equal(response.status, 409)
+  assert.equal((await response.json()).code, "DIALOG_CHANGED")
+  assert.equal(provider.mock.callCount(), 3)
+  assert.deepEqual((await (await GET(historyRequest())).json()).dialog, [])
+})
+
+test("history is re-signed on login and old messages stay visible after edits", async (t) => {
+  const inputs: Record<string, unknown>[] = []
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async (_url: string | URL | Request, options?: RequestInit) => {
+      const input = gatewayInput(options)
+      inputs.push(input)
+      return input.notes ? completion("Try pottery", [1]) : intent()
+    }
+  )
+  const first = await (await POST(request())).json()
+  state.identity = { ...identity, sessionId: "new", sessionView: "next" }
+  const saved = await (await GET(historyRequest())).json()
+  const continuation = saved.dialog[0].result.continuation
+  assert.notEqual(continuation.signature, first.continuation.signature)
+  const next = await POST(
+    request(JSON.stringify({ question: "When?", continuation }), {
+      "X-Session-View": "next",
+    })
+  )
+  assert.equal(next.status, 200)
+  assert.deepEqual(inputs[2].turns, first.continuation.turns)
+  state.notes = []
+  const edited = await (await GET(historyRequest())).json()
+  assert.equal(edited.dialog[1].contextReset, true)
+  assert.equal(edited.dialog[1].result.continuation, undefined)
+  assert.equal(edited.dialog[0].result.answer, "Try pottery")
+})
+
+test("a late answer cannot recreate a deleted chat", async (t) => {
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async (_url: string | URL | Request, options?: RequestInit) => {
+      if (!gatewayInput(options).notes) return intent()
+      assert.equal((await DELETE(historyRequest("DELETE"))).status, 204)
+      return completion("Late answer", [1])
+    }
+  )
+  const response = await POST(request())
+  assert.equal(response.status, 409)
+  assert.equal((await response.json()).code, "DIALOG_CHANGED")
+  assert.deepEqual((await (await GET(historyRequest())).json()).dialog, [])
 })
 
 test("empty and oversized selections never reach the provider", async (t) => {

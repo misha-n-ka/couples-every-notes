@@ -761,6 +761,15 @@ function AddNoteDialog({
                     ? "Действует для обоих участников. Категорию каждый включает в своих настройках."
                     : "Ассистент сможет использовать запись, если вы включите её категорию в настройках."}
               </p>
+              {note?.aiAllowed &&
+                !note.isSecret &&
+                (isSecret || !aiAllowed) && (
+                  <p role="status" className="text-sm text-destructive">
+                    {sharedSel
+                      ? "После сохранения история диалога с ассистентом удалится у обоих участников."
+                      : "После сохранения ваша история диалога с ассистентом удалится."}
+                  </p>
+                )}
             </Field>
             {showSchedule && (
               <NoteScheduleFields

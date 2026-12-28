@@ -50,6 +50,7 @@ async function checkAiAccess() {
     updateNote,
     deleteNote,
     listAssistantNotes,
+    getAssistantSnapshot,
     getNote,
     listNotes,
   } = await loadServer()
@@ -330,7 +331,16 @@ async function checkAiAccess() {
     const allowedA = ["personal", "Тренировка", workshop, "Кино"]
     const allowedB = ["partner", "partner event", workshop, "Кино"]
     const attempts = await Promise.all(Array.from({ length: 12 }, () => ask(a)))
-    assert.equal(attempts.filter((result) => result.status === 200).length, 6)
+    const written = attempts.filter((result) => result.status === 200).length
+    assert.ok(written >= 1)
+    assert.equal(
+      written +
+        attempts.filter(
+          (result) =>
+            result.status === 409 && result.body.code === "DIALOG_CHANGED"
+        ).length,
+      6
+    )
     assert.equal(attempts.filter((result) => result.status === 429).length, 6)
     assert.equal((await ask(a)).status, 429)
     checkCalls(allowedA, question, undefined, 6)
@@ -365,8 +375,16 @@ async function checkAiAccess() {
       checkCalls(titles, followUp, first.body.continuation)
       return next.body.continuation
     }
+    const historyCount = async () =>
+      (
+        await client.query(
+          "SELECT DISTINCT user_id FROM assistant_messages WHERE user_id = ANY($1::text[])",
+          [[a, b]]
+        )
+      ).rowCount
     const historyA = await dialogue(a, allowedA)
     const historyB = await dialogue(b, allowedB)
+    assert.equal(await historyCount(), 2)
     const partial = await ask(solo)
     assert.equal(partial.body.partial, true)
     checkCalls(["solo"])
@@ -390,6 +408,13 @@ async function checkAiAccess() {
     assert.equal(changed.status, 409)
     assert.equal(changed.body.code, "CONTEXT_CHANGED")
     checkCalls([], followUp, historyB)
+    assert.equal(await historyCount(), 0)
+    for (const user of [a, b]) {
+      assert.equal(
+        (await getAssistantSnapshot(user)).settings?.accessRevision,
+        1
+      )
+    }
     assert.equal(
       (await updateNote(identity(b), sharedId, { title: "edited" })).status,
       200

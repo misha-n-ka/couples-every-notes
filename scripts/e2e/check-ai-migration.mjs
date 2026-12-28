@@ -55,6 +55,21 @@ export async function checkAiMigration(databaseURL) {
         window_started_at: null,
       },
     ])
+    for (const statement of migrations[5].sql) await client.query(statement)
+    assert.deepEqual(
+      (await client.query("SELECT access_revision FROM ai_settings")).rows,
+      [{ access_revision: 0 }]
+    )
+    for (const statement of migrations[6].sql) await client.query(statement)
+    assert.equal(
+      (await client.query('SELECT DISTINCT assistant_version FROM "user"'))
+        .rowCount,
+      2
+    )
+    assert.equal(
+      (await client.query("SELECT 1 FROM assistant_messages")).rowCount,
+      0
+    )
     const grants = await client.query(`SELECT
       has_column_privilege('couples_notes_rls','note','ai_allowed','UPDATE') AS flag,
       has_column_privilege('couples_notes_rls','note','author_profile_id','UPDATE') AS author,

@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm"
 import {
+  bigserial,
   boolean,
   check,
   index,
@@ -12,10 +13,12 @@ import {
   uuid,
 } from "drizzle-orm/pg-core"
 
+import type { AssistantResponse } from "../assistant"
 import type { NoteSchedule } from "../private-note"
 
 export const user = pgTable("user", {
   id: text("id").primaryKey(),
+  assistantVersion: uuid("assistant_version").defaultRandom().notNull(),
   name: text("name").notNull(),
   email: text("email").notNull().unique(),
   emailVerified: boolean("email_verified").default(false).notNull(),
@@ -28,6 +31,27 @@ export const user = pgTable("user", {
     .notNull(),
 })
 
+export const assistantMessages = pgTable(
+  "assistant_messages",
+  {
+    id: bigserial("id", { mode: "bigint" }).primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    question: text("question").notNull(),
+    result: jsonb("result")
+      .$type<Omit<AssistantResponse, "continuation"> & { turnCount: number }>()
+      .notNull(),
+    contextId: text("context_id").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    index("assistant_messages_user_id_idx").on(table.userId, table.id),
+  ]
+)
+
 export const aiSettings = pgTable("ai_settings", {
   userId: text("user_id")
     .primaryKey()
@@ -37,6 +61,7 @@ export const aiSettings = pgTable("ai_settings", {
   sharedNotes: boolean("shared_notes").default(false).notNull(),
   sharedEvents: boolean("shared_events").default(false).notNull(),
   windowStartedAt: timestamp("window_started_at", { withTimezone: true }),
+  accessRevision: integer("access_revision").default(0).notNull(),
   requestCount: integer("request_count").default(0).notNull(),
 })
 

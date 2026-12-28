@@ -5,11 +5,13 @@ import { Moon, Sun } from "lucide-react"
 import { useTheme } from "next-themes"
 
 import { Button } from "@/components/ui/button"
+import { clearLegacyAssistantDialog } from "@/lib/assistant"
 import { Brand } from "./brand"
 
 export const sessionChannel = "couples-session"
 
 export function notifySessionChange() {
+  clearLegacyAssistantDialog()
   if (typeof BroadcastChannel === "undefined") return
   const channel = new BroadcastChannel(sessionChannel)
   channel.postMessage("recheck")
