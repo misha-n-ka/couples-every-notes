@@ -29,6 +29,13 @@
       "when": 1797788416174,
       "tag": "0003_pair_invitation",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798465816504,
+      "tag": "0004_ai_access",
+      "breakpoints": true
     }
   ]
 }

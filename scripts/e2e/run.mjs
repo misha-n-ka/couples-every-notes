@@ -3,6 +3,7 @@ import { randomBytes, randomUUID } from "node:crypto"
 import { setTimeout } from "node:timers/promises"
 import { promisify } from "node:util"
 
+import { checkAiMigration } from "./check-ai-migration.mjs"
 import { checkPairMigration } from "./check-pair-migration.mjs"
 
 const exec = promisify(execFile)
@@ -68,6 +69,8 @@ try {
 
   await checkPairMigration(databaseURL)
   console.log("E2E_PAIR_MIGRATION_OK")
+  await checkAiMigration(databaseURL)
+  console.log("E2E_AI_MIGRATION_OK")
   await exec(process.execPath, ["scripts/migrate.mjs"], {
     env,
     timeout: 75_000,

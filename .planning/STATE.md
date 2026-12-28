@@ -2,19 +2,20 @@
 gsd_state_version: "1.0"
 milestone: v1.0
 milestone_name: MVP
-current_phase: 03
-current_phase_name: Приглашение партнёра и общие заметки
-status: phase_complete
-stopped_at: Фаза 3 завершена и вошла в main. Следующая фаза требует отдельного поручения.
-last_updated: "2026-12-21"
-last_activity: 2026-12-21
-last_activity_desc: "В main вошли PR #23 и #24. Сверены результаты фаз и оставшиеся задачи."
+current_phase: "03.1"
+current_phase_name: AI-ассистент по заметкам и событиям
+status: executing
+stopped_at: План 03.1-01 реализован. Браузерная проверка открыта. План 02 ожидает поручения.
+last_updated: "2026-12-28T13:55:32.051Z"
+last_activity: 2026-12-28
+last_activity_desc: реализован план 03.1-01, проверены миграция и обработчики настроек.
+state_head: c573bfc3551396ca6ae834172798911a26eb255d
 progress:
-  total_phases: 6
+  total_phases: 7
   completed_phases: 3
-  total_plans: 8
-  completed_plans: 8
-  percent: 50
+  total_plans: 13
+  completed_plans: 9
+  percent: 43
 ---
 
 # Project State
@@ -24,15 +25,15 @@ progress:
 See: [PROJECT.md](PROJECT.md)
 
 **Core value:** Желания и совместные планы пары в одном месте с приватностью личных идей.
-**Current focus:** [Фаза 3](phases/03-priglashenie-partnera-i-obschie-zametki/03-01-SUMMARY.md) завершена. Следующий этап — согласование оставшихся работ по событиям и экспорту `.ics`. Расписание, месячный календарь и ближайшие события уже доступны в `main`.
+**Current focus:** Фаза 03.1, [настройки доступа](phases/03.1-ai-assistent-po-zametkam-i-sobytiyam/03.1-01-SUMMARY.md).
 
 ## Current Position
 
-Phase: 03 of 6 (Приглашение партнёра и общие заметки)
-Plan: 03-01 … 03-03
-Status: Phase 3 complete
-Last activity: 2026-12-21 — приняты приглашения по ссылке и доработки интерфейса событий.
-Progress: 50% (3 из 6 фаз)
+Phase: 03.1 of 7 (AI-ассистент по заметкам и событиям)
+Plan: 1/5 · [Планы фазы](ROADMAP.md#phase-031-ai-ассистент-по-заметкам-и-событиям)
+Status: In progress — выполнен план 01
+Last activity: 2026-12-28 — реализован план 03.1-01, проверены миграция и обработчики настроек.
+Progress: [████░░░░░░] 43% (3 из 7 фаз)
 
 ## Последние подтверждённые результаты
 
@@ -45,11 +46,15 @@ Progress: 50% (3 из 6 фаз)
 
 ### Decisions
 
+- Фаза 03.1 · Согласованы диалог до закрытия страницы, доступ старых записей по категориям и одна серверная модель. План и параметры миграции 0004 согласованы. В [сравнение моделей](phases/03.1-ai-assistent-po-zametkam-i-sobytiyam/03.1-RESEARCH.md) включена GPT-6 Luna. Выбор модели и проверка условий передачи данных остаются открытыми.
+
 - Вход через Яндекс ID заменил пароли приложения. Связь старого аккаунта выполняется из активной сессии. Автоматическое объединение по email отключено. [Требования к аккаунтам](REQUIREMENTS.md#аккаунты-и-пространства).
 - С 2026-12-04 у заметок два режима доступа, «Общая» и «Личная». Флаг «Секретная» скрывает личную заметку с «Главной» и оставляет её в разделе «Секретные». Это решение принято после обсуждения фазы 3. При локальной смене схемы прежняя dev-база была пересоздана. [Требования к видимости](REQUIREMENTS.md#видимость-и-права).
 - Повторное создание заметки после удаления с тем же `operationKey` допустимо. Лимит считает события создания независимо от удаления заметок. [Решение и проверки](quick/20261206-note-spam-protection/SUMMARY.md).
 
 ### Pending Todos
+
+- После разрешения на тесты с компиляцией проверить настройки через Playwright. В ревью Codex на GitHub включить миграцию 0004 и доступ к настройкам.
 
 - Подтвердить обязательный `ci-gate` в ruleset `main` и блокировку merge при ошибке. [Критерии приёмки CI](quick/20261206-ci-cd/SUMMARY.md).
 - Проверить на Timeweb сохранение заметки, облачную БД и резервное копирование. Сверить `AUTH_TRUSTED_IP_HEADER` с актуальной настройкой прокси. [Инструкция и приёмка](../docs/deployment.md#проверка-после-деплоя).
@@ -62,6 +67,6 @@ Progress: 50% (3 из 6 фаз)
 
 ## Session Continuity
 
-Last session: 2026-12-21
-Stopped at: Фаза 3 завершена и вошла в main. Следующая фаза требует отдельного поручения.
-Resume file: .planning/phases/03-priglashenie-partnera-i-obschie-zametki/03-01-SUMMARY.md
+Last session: 2026-12-28
+Stopped at: План 03.1-01 реализован. Браузерная проверка открыта. План 02 ожидает поручения.
+Resume file: .planning/phases/03.1-ai-assistent-po-zametkam-i-sobytiyam/03.1-01-SUMMARY.md
