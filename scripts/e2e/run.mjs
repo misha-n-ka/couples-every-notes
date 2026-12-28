@@ -3,6 +3,7 @@ import { randomBytes, randomUUID } from "node:crypto"
 import { setTimeout } from "node:timers/promises"
 import { promisify } from "node:util"
 
+import { checkAiAccess } from "./check-ai-access.ts"
 import { checkAiMigration } from "./check-ai-migration.mjs"
 import { checkPairMigration } from "./check-pair-migration.mjs"
 
@@ -76,6 +77,8 @@ try {
     timeout: 75_000,
   })
   console.log("E2E_DATABASE_READY: isolated PostgreSQL, migrations applied")
+  await checkAiAccess(databaseURL)
+  console.log("E2E_AI_ACCESS_OK")
 
   if (interrupted) throw new Error("E2E_INTERRUPTED")
   child = spawn(

@@ -11,13 +11,14 @@ export type PrivateNote = {
   link: string | null
   visibility: NoteVisibility
   isSecret: boolean
+  aiAllowed: boolean
   schedule: NoteSchedule | null
   canEdit: boolean
 }
 
 type NoteText = Pick<PrivateNote, "title" | "description" | "link">
 type NoteValues = NoteText &
-  Pick<PrivateNote, "visibility" | "isSecret" | "schedule">
+  Pick<PrivateNote, "visibility" | "isSecret" | "aiAllowed" | "schedule">
 export type NoteField = keyof NoteText
 export type NoteFieldCode =
   "REQUIRED" | "TOO_LONG" | "INVALID_TEXT" | "INVALID_URL"
@@ -192,6 +193,7 @@ const editableFields = [
   "link",
   "visibility",
   "isSecret",
+  "aiAllowed",
   "schedule",
 ]
 
@@ -199,7 +201,16 @@ function validateValues(
   value: Record<string, unknown>,
   partial: boolean
 ): Validated<NotePatch> {
-  const { title, description, link, visibility, isSecret, schedule } = value
+  const {
+    title,
+    description,
+    link,
+    visibility,
+    isSecret,
+    aiAllowed,
+    schedule,
+  } = value
+  if (aiAllowed !== undefined && typeof aiAllowed !== "boolean") return {}
   const validated = validateNoteText(
     { title, description, link: partial && link === null ? undefined : link },
     partial
@@ -222,6 +233,7 @@ function validateValues(
   if (link !== undefined) result.link = validated.text.link
   if (visibility !== undefined) result.visibility = visibility
   if (isSecret !== undefined) result.isSecret = isSecret
+  if (aiAllowed !== undefined) result.aiAllowed = aiAllowed
   if (schedule !== undefined) {
     const parsed = validateSchedule(schedule)
     if (parsed === undefined) return { code: "INVALID_SCHEDULE" }
@@ -248,6 +260,7 @@ export function validateNoteInput(input: unknown): Validated<PrivateNoteInput> {
     link = null,
     visibility = "private",
     isSecret,
+    aiAllowed = true,
     schedule = null,
   } = validated.value
   const { operationKey } = value
@@ -268,6 +281,7 @@ export function validateNoteInput(input: unknown): Validated<PrivateNoteInput> {
       link,
       visibility,
       isSecret: isSecret ?? visibility === "private",
+      aiAllowed,
       schedule,
       operationKey: operationKey.toLowerCase(),
     },

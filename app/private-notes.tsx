@@ -51,6 +51,7 @@ import {
 } from "@/components/ui/empty"
 import { Field, FieldError, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
+import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import { toastTimeout } from "@/components/ui/toast"
 import {
@@ -369,10 +370,13 @@ function AddNoteDialog({
   const [values, setValues] = useState(initialValues)
   // Режим доступа выбирается кнопками и фиксируется при создании.
   const [sharedSel, setSharedSel] = useState(isShared)
-  const [isSecret, setSecret] = useState(
-    note?.isSecret ?? (!isShared && defaultSecret)
-  )
+  const initialSecret = note?.isSecret ?? (!isShared && defaultSecret)
+  const [isSecret, setSecret] = useState(initialSecret)
+  const [aiAllowed, setAiAllowed] = useState(note?.aiAllowed ?? true)
+  const aiChanged = aiAllowed !== (note?.aiAllowed ?? true)
   const [schedule, setSchedule] = useState<ScheduleDraft>(initialSchedule)
+  const scheduleChanged =
+    JSON.stringify(schedule) !== JSON.stringify(initialSchedule)
   const [errors, setErrors] = useState<NoteFields>({})
   const [failure, setFailure] = useState<{
     code: string
@@ -456,13 +460,17 @@ function AddNoteDialog({
     setErrors(next)
   }
 
+  function contentChanged() {
+    return (
+      JSON.stringify(values) !== JSON.stringify(initialValues) ||
+      scheduleChanged ||
+      isSecret !== initialSecret
+    )
+  }
+
   function requestClose() {
     if (pending.current) return
-    const changed =
-      JSON.stringify(values) !== JSON.stringify(initialValues) ||
-      JSON.stringify(schedule) !== JSON.stringify(initialSchedule) ||
-      isSecret !== (note?.isSecret ?? false)
-    if (changed) setConfirmDiscard(true)
+    if (aiChanged || contentChanged()) setConfirmDiscard(true)
     else onClose()
   }
 
@@ -483,13 +491,19 @@ function AddNoteDialog({
         timeZone: schedule.timeZone.trim(),
       }
     }
-    const noteInput = {
-      ...text,
-      link: text.link ?? "",
-      visibility,
-      isSecret,
-      schedule: savedSchedule,
-    }
+    // Не перезаписываем выбор партнёра из ранее открытого редактора.
+    const noteInput =
+      note && aiChanged && !contentChanged()
+        ? { aiAllowed }
+        : {
+            ...text,
+            link: text.link ?? "",
+            visibility,
+            isSecret:
+              !note || isSecret !== initialSecret ? isSecret : undefined,
+            aiAllowed: !note || aiChanged ? aiAllowed : undefined,
+            schedule: !note || scheduleChanged ? savedSchedule : undefined,
+          }
     const signature = JSON.stringify(noteInput)
     if (!note && operation.current?.signature !== signature) {
       operation.current = { signature, key: crypto.randomUUID() }
@@ -735,6 +749,25 @@ function AddNoteDialog({
                   </p>
                 </>
               )}
+            </Field>
+            <Field className="gap-1">
+              <label className="flex min-h-11 items-center justify-between gap-3 text-sm">
+                Разрешить ассистенту
+                <Switch
+                  aria-label="Разрешить ассистенту"
+                  aria-describedby="note-ai-hint"
+                  checked={!isSecret && aiAllowed}
+                  disabled={busy || isSecret}
+                  onCheckedChange={setAiAllowed}
+                />
+              </label>
+              <p id="note-ai-hint" className="text-sm text-muted-foreground">
+                {isSecret
+                  ? "Секретные записи недоступны ассистенту."
+                  : sharedSel
+                    ? "Действует для обоих участников. Категорию каждый включает в своих настройках."
+                    : "Ассистент сможет использовать запись, если вы включите её категорию в настройках."}
+              </p>
             </Field>
             {showSchedule && (
               <NoteScheduleFields

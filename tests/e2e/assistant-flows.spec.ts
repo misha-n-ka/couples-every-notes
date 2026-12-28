@@ -11,6 +11,45 @@ const defaults = {
   sharedEvents: false,
 }
 
+test("Разрешение записи сохраняется отдельно от секретности", async ({
+  account,
+}) => {
+  const { page } = account
+  await page.goto("/?section=mine")
+  await page.getByRole("button", { name: "Добавить заметку" }).click()
+  const dialog = page.getByRole("dialog")
+  const permission = dialog.getByRole("switch", {
+    name: "Разрешить ассистенту",
+  })
+  const secret = dialog.getByRole("checkbox", { name: "Секретная заметка" })
+  await expect(permission).toBeChecked()
+  await secret.check()
+  await expect(permission).toBeDisabled()
+  await expect(permission).not.toBeChecked()
+  await secret.uncheck()
+  await expect(permission).toBeChecked()
+  await permission.click()
+  await dialog.getByLabel("Название").fill("Прогулка")
+  await dialog.getByLabel("Описание").fill("У озера")
+  await dialog.getByRole("button", { name: "Сохранить заметку" }).click()
+  await expect(dialog).toBeHidden()
+  await page.reload()
+  await page
+    .getByRole("button", { name: "Редактировать заметку «Прогулка»" })
+    .click()
+  await expect(permission).not.toBeChecked()
+  await permission.click()
+  const saved = page.waitForResponse(
+    (response) =>
+      response.request().method() === "PATCH" &&
+      response.url().includes("/api/notes/")
+  )
+  await dialog.getByRole("button", { name: "Сохранить заметку" }).click()
+  const response = await saved
+  expect(response.status()).toBe(200)
+  expect(response.request().postDataJSON()).toEqual({ aiAllowed: true })
+})
+
 test("Настройки AI сохраняются до создания первой заметки и не влияют на другой аккаунт", async ({
   account,
   otherAccount,

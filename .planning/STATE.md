@@ -5,16 +5,16 @@ milestone_name: MVP
 current_phase: "03.1"
 current_phase_name: AI-ассистент по заметкам и событиям
 status: executing
-stopped_at: План 03.1-01 реализован. Браузерная проверка открыта. План 02 ожидает поручения.
-last_updated: "2026-12-28T13:55:32.051Z"
+stopped_at: План 03.1-02 реализован. Браузерная проверка открыта. План 03 ожидает поручения.
+last_updated: "2026-12-28T14:08:16.000Z"
 last_activity: 2026-12-28
-last_activity_desc: реализован план 03.1-01, проверены миграция и обработчики настроек.
-state_head: c573bfc3551396ca6ae834172798911a26eb255d
+last_activity_desc: реализован план 03.1-02, проверены разрешения записей и выборка на PostgreSQL.
+state_head: 4b783579cb67c42063e3e6bdd051b5635e106225
 progress:
   total_phases: 7
   completed_phases: 3
   total_plans: 13
-  completed_plans: 9
+  completed_plans: 10
   percent: 43
 ---
 
@@ -25,14 +25,14 @@ progress:
 See: [PROJECT.md](PROJECT.md)
 
 **Core value:** Желания и совместные планы пары в одном месте с приватностью личных идей.
-**Current focus:** Фаза 03.1, [настройки доступа](phases/03.1-ai-assistent-po-zametkam-i-sobytiyam/03.1-01-SUMMARY.md).
+**Current focus:** Фаза 03.1, [разрешения записей и серверная выборка](phases/03.1-ai-assistent-po-zametkam-i-sobytiyam/03.1-02-SUMMARY.md).
 
 ## Current Position
 
 Phase: 03.1 of 7 (AI-ассистент по заметкам и событиям)
-Plan: 1/5 · [Планы фазы](ROADMAP.md#phase-031-ai-ассистент-по-заметкам-и-событиям)
-Status: In progress — выполнен план 01
-Last activity: 2026-12-28 — реализован план 03.1-01, проверены миграция и обработчики настроек.
+Plan: 2/5 · [Планы фазы](ROADMAP.md#phase-031-ai-ассистент-по-заметкам-и-событиям)
+Status: In progress — выполнен план 02
+Last activity: 2026-12-28 — реализован план 03.1-02, проверены разрешения записей и выборка на PostgreSQL.
 Progress: [████░░░░░░] 43% (3 из 7 фаз)
 
 ## Последние подтверждённые результаты
@@ -54,7 +54,7 @@ Progress: [████░░░░░░] 43% (3 из 7 фаз)
 
 ### Pending Todos
 
-- После разрешения на тесты с компиляцией проверить настройки через Playwright. В ревью Codex на GitHub включить миграцию 0004 и доступ к настройкам.
+- После разрешения на тесты с компиляцией проверить настройки, редактор и отзыв разрешения в Playwright. В ревью Codex на GitHub включить миграцию 0004, доступ к настройкам и серверную выборку для AI.
 
 - Подтвердить обязательный `ci-gate` в ruleset `main` и блокировку merge при ошибке. [Критерии приёмки CI](quick/20261206-ci-cd/SUMMARY.md).
 - Проверить на Timeweb сохранение заметки, облачную БД и резервное копирование. Сверить `AUTH_TRUSTED_IP_HEADER` с актуальной настройкой прокси. [Инструкция и приёмка](../docs/deployment.md#проверка-после-деплоя).
@@ -68,5 +68,5 @@ Progress: [████░░░░░░] 43% (3 из 7 фаз)
 ## Session Continuity
 
 Last session: 2026-12-28
-Stopped at: План 03.1-01 реализован. Браузерная проверка открыта. План 02 ожидает поручения.
-Resume file: .planning/phases/03.1-ai-assistent-po-zametkam-i-sobytiyam/03.1-01-SUMMARY.md
+Stopped at: План 03.1-02 реализован. Браузерная проверка открыта. План 03 ожидает поручения.
+Resume file: .planning/phases/03.1-ai-assistent-po-zametkam-i-sobytiyam/03.1-02-SUMMARY.md

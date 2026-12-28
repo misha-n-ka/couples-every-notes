@@ -1,12 +1,30 @@
 import "server-only"
 
 import { isDeepStrictEqual } from "node:util"
-import { and, desc, eq, exists, gt, isNotNull, lte, or, sql } from "drizzle-orm"
+import {
+  and,
+  desc,
+  eq,
+  exists,
+  gt,
+  isNotNull,
+  isNull,
+  lte,
+  or,
+  sql,
+} from "drizzle-orm"
 import { alias } from "drizzle-orm/pg-core"
 
 import type { NotePatch, NoteView, PrivateNoteInput } from "@/lib/private-note"
 import { db } from "./auth"
-import { noteCreationRate, notes, pairs, profiles, session } from "./schema"
+import {
+  aiSettings,
+  noteCreationRate,
+  notes,
+  pairs,
+  profiles,
+  session,
+} from "./schema"
 
 const noteFields = {
   id: notes.id,
@@ -15,6 +33,7 @@ const noteFields = {
   link: notes.link,
   visibility: notes.visibility,
   isSecret: notes.isSecret,
+  aiAllowed: notes.aiAllowed,
   schedule: notes.schedule,
 }
 
@@ -96,6 +115,58 @@ export function listNotes(userId: string, view: NoteView) {
       .orderBy(desc(notes.createdAt), desc(notes.id))
       .limit(1001)
   })
+}
+
+export function listAssistantNotes(userId: string) {
+  return db.transaction(
+    async (tx) => {
+      const [settings] = await tx
+        .select()
+        .from(aiSettings)
+        .where(eq(aiSettings.userId, userId))
+      if (!settings) return []
+
+      const personal = eq(notes.visibility, "private")
+      const shared = eq(notes.visibility, "shared")
+      const allowed = or(
+        settings.privateNotes
+          ? and(personal, isNull(notes.schedule))
+          : undefined,
+        settings.privateEvents
+          ? and(personal, isNotNull(notes.schedule))
+          : undefined,
+        settings.sharedNotes ? and(shared, isNull(notes.schedule)) : undefined,
+        settings.sharedEvents
+          ? and(shared, isNotNull(notes.schedule))
+          : undefined
+      )
+      if (!allowed) return []
+
+      await setNoteAccess(tx, userId)
+      return tx
+        .select({
+          id: notes.id,
+          title: notes.title,
+          description: notes.description,
+          visibility: notes.visibility,
+          schedule: notes.schedule,
+        })
+        .from(notes)
+        .innerJoin(profiles, eq(notes.authorProfileId, profiles.id))
+        .leftJoin(pairs, eq(notes.pairId, pairs.id))
+        .where(
+          and(
+            access(userId).read,
+            eq(notes.isSecret, false),
+            eq(notes.aiAllowed, true),
+            allowed
+          )
+        )
+        .orderBy(notes.id)
+        .limit(1001)
+    },
+    { isolationLevel: "repeatable read", accessMode: "read only" }
+  )
 }
 
 export function getNote(userId: string, id: string) {
@@ -198,6 +269,7 @@ export function createNote(identity: Identity, input: PrivateNoteInput) {
         note.link !== input.link ||
         note.visibility !== input.visibility ||
         note.isSecret !== input.isSecret ||
+        note.aiAllowed !== input.aiAllowed ||
         !isDeepStrictEqual(note.schedule, input.schedule)
       ) {
         return { status: 409, code: "NOTE_OPERATION_CONFLICT" } as const
@@ -292,10 +364,10 @@ export function updateNote(identity: Identity, id: string, input: NotePatch) {
       return { status: 422, code: "INVALID_VISIBILITY" } as const
     }
 
-    const { title, description, link, schedule } = input
+    const { title, description, link, schedule, aiAllowed } = input
     const [note] = await tx
       .update(notes)
-      .set({ title, description, link, schedule, isSecret })
+      .set({ title, description, link, schedule, isSecret, aiAllowed })
       .where(eq(notes.id, id))
       .returning(noteFields)
     if (!note) throw new Error("NOTE_WRITE_UNCONFIRMED")

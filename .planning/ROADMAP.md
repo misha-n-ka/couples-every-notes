@@ -2,7 +2,7 @@
 
 **Created:** 2026-11-09
 **Updated:** 2026-12-28
-**Scope:** v1.0 MVP Couples Dashboard. Завершены 3 из 7 фаз и 9 планов. В `main` вошли [приглашения по ссылке и независимые пары](https://github.com/misha-n-ka/couples-every-notes/pull/23) и [доработки карточек событий и приглашений](https://github.com/misha-n-ka/couples-every-notes/pull/24). [Сводка по фазам](#progress).
+**Scope:** v1.0 MVP Couples Dashboard. Завершены 3 из 7 фаз и 10 планов. В `main` вошли [приглашения по ссылке и независимые пары](https://github.com/misha-n-ka/couples-every-notes/pull/23) и [доработки карточек событий и приглашений](https://github.com/misha-n-ka/couples-every-notes/pull/24). [Сводка по фазам](#progress).
 
 ## Завершённый дизайн-этап
 
@@ -95,7 +95,7 @@ Plans (исторические формулировки до перехода �
 **Goal:** Пользователь задаёт вопрос о планах и получает проверяемый ответ по разрешённым записям.
 **Requirements:** AI-02, AI-03, AI-04, AI-05
 **Depends on:** Phase 3
-**Plans:** 1/5 plans complete
+**Plans:** 2/5 plans complete
 
 [Решения](phases/03.1-ai-assistent-po-zametkam-i-sobytiyam/03.1-CONTEXT.md) · [Исследование](phases/03.1-ai-assistent-po-zametkam-i-sobytiyam/03.1-RESEARCH.md) · [Стратегия проверки](phases/03.1-ai-assistent-po-zametkam-i-sobytiyam/03.1-VALIDATION.md)
 
@@ -107,7 +107,7 @@ Plans (исторические формулировки до перехода �
 
 **Wave 2 · после 1**
 
-- [ ] [03.1-02-PLAN.md](phases/03.1-ai-assistent-po-zametkam-i-sobytiyam/03.1-02-PLAN.md) — Запрет для записи и серверная выборка.
+- [x] [03.1-02-PLAN.md](phases/03.1-ai-assistent-po-zametkam-i-sobytiyam/03.1-02-PLAN.md) — Запрет для записи и серверная выборка. [Результаты и открытые проверки](phases/03.1-ai-assistent-po-zametkam-i-sobytiyam/03.1-02-SUMMARY.md)
 
 **Wave 3 · после 2**
 
@@ -184,7 +184,7 @@ Plans (исторические формулировки до перехода �
 | 1. Исследование конкурентов, UX и дизайн-система | 1/1 | Complete | 2026-11-09 |
 | 2. Аккаунт и первая личная заметка | 4/4 | Complete | 2026-12-04 |
 | 3. Приглашение партнёра и общие заметки | 3/3 | Complete | 2026-12-20 |
-| 03.1. AI-ассистент по заметкам и событиям | 1/5 | In Progress | — |
+| 03.1. AI-ассистент по заметкам и событиям | 2/5 | In Progress | — |
 | 4. События и экспорт в календарь | 0/0 | In Progress | — |
 | 5. Выход из пары | 0/0 | Not started | — |
 | 6. Безопасность и приёмка | 0/0 | Not started | — |

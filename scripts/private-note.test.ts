@@ -26,6 +26,7 @@ test("trims required text and checks its limits after trimming", () => {
       link: null,
       visibility: "private",
       isSecret: true,
+      aiAllowed: true,
       schedule: null,
       operationKey,
     }
@@ -154,6 +155,24 @@ test("keeps existing saves secret and validates explicit visibility", () => {
   })
   assert.deepEqual(validateNotePatch({ link: null }).value, { link: null })
   assert.deepEqual(validateNotePatch({ pairId: operationKey }), {})
+})
+
+test("AI permission defaults on creation only and accepts only booleans", () => {
+  assert.equal(validateNoteInput(input).value?.aiAllowed, true)
+  assert.deepEqual(validateNotePatch({ title: "Правка" }).value, {
+    title: "Правка",
+  })
+  for (const aiAllowed of [true, false]) {
+    assert.equal(
+      validateNoteInput({ ...input, aiAllowed }).value?.aiAllowed,
+      aiAllowed
+    )
+    assert.deepEqual(validateNotePatch({ aiAllowed }).value, { aiAllowed })
+  }
+  for (const aiAllowed of [null, 0, "false", [], {}]) {
+    assert.equal(validateNoteInput({ ...input, aiAllowed }).value, undefined)
+    assert.equal(validateNotePatch({ aiAllowed }).value, undefined)
+  }
 })
 
 test("validates calendar dates, chronological times and DST transitions", () => {
