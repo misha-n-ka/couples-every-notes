@@ -954,6 +954,7 @@ test("strictly validates intent, dates and request time zone", async (t) => {
   const fetch = t.mock.method(globalThis, "fetch", async () => intent(value))
   for (value of [
     { intent: "unknown" },
+    { intent: "notes", start: "2026-01-01", end: "2026-01-01" },
     { intent: "ideas", extra: true },
     { intent: "period" },
     { intent: "period", start: 1, end: "2026-01-01" },
@@ -1021,6 +1022,33 @@ test("continuation is bounded to 8 KiB and reports truncation", async (t) => {
     truncated ||= result.historyTruncated
   }
   assert.equal(truncated, true)
+})
+
+test("listing notes excludes events and needs no date or second model call", async (t) => {
+  const fetch = t.mock.method(globalThis, "fetch", async () =>
+    intent({ intent: "notes" })
+  )
+  const body = JSON.stringify({ question: "Какие у меня есть заметки?" })
+  const event: typeof note = {
+    ...note,
+    id: "event",
+    title: "Cinema",
+    schedule: {
+      kind: "timed",
+      start: "2026-01-01T18:00",
+      end: "2026-01-01T20:00",
+      timeZone: "Europe/Moscow",
+    },
+  }
+  state.notes = [event, note]
+  const result = await (await POST(request(body))).json()
+  assert.equal(result.answer, "• Pottery")
+  assert.deepEqual(result.sources, [{ id: note.id, title: note.title }])
+  state.notes = [event]
+  const empty = await (await POST(request(body))).json()
+  assert.equal(empty.answer, "Доступных заметок нет.")
+  assert.deepEqual(empty.sources, [])
+  assert.equal(fetch.mock.callCount(), 2)
 })
 
 test("period and overlap use stored event times, while clarify skips a second call", async (t) => {
