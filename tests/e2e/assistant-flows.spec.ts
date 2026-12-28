@@ -28,13 +28,26 @@ test("Ассистент сообщает об отсутствии доступ
   otherAccount,
 }) => {
   const { page } = account
+  await page.setViewportSize({ width: 320, height: 640 })
   await page.goto("/")
   await page.getByRole("button", { name: "Профиль", exact: true }).click()
-  await page.getByRole("menuitem", { name: "Ассистент" }).click()
+  await expect(page.getByRole("menuitem", { name: "Настройки" })).toBeVisible()
+  await expect(page.getByRole("menuitem", { name: "Ассистент" })).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  const navigation = page.getByRole("navigation", {
+    name: "Основная навигация",
+  })
+  const assistant = navigation.getByRole("button", { name: "Ассистент" })
+  await assistant.click()
+  await expect(assistant).toHaveAttribute("aria-current", "page")
   await expect(page).toHaveURL(baseURL + "/assistant")
-  await expect(page.getByRole("link", { name: /настройк/i })).toHaveAttribute(
-    "href",
-    "/settings"
+  const settings = page.getByRole("link", { name: /настройк/i })
+  await expect(settings).toHaveAttribute("href", "/settings")
+  await expect(settings).toBeInViewport({ ratio: 1 })
+  expect(
+    await settings.evaluate((link) => link.getBoundingClientRect().bottom)
+  ).toBeLessThanOrEqual(
+    await navigation.evaluate((nav) => nav.getBoundingClientRect().top)
   )
   await page.getByLabel("Ваш вопрос").fill("Куда сходить?")
   await page.getByRole("button", { name: "Спросить" }).click()
@@ -43,6 +56,11 @@ test("Ассистент сообщает об отсутствии доступ
   ).toBeVisible()
   await otherAccount.page.goto("/assistant")
   await expect(otherAccount.page.getByLabel("Ваш вопрос")).toHaveValue("")
+  await navigation.getByRole("button", { name: "События" }).click()
+  await expect(page).toHaveURL("/?section=events")
+  await expect(
+    navigation.getByRole("button", { name: "События" })
+  ).toHaveAttribute("aria-current", "page")
 })
 
 test("Ответ выводится как текст, доступ к источнику проверяется заново", async ({
@@ -343,15 +361,26 @@ test("Два ответа остаются в диалоге до истечен
     })
   })
   await page.goto("/assistant")
-  const replies = page.getByRole("region", { name: "Ответ ассистента" })
+  const log = page.getByRole("log", { name: "Диалог с ассистентом" })
+  const replies = log.getByRole("region", { name: "Ответ ассистента" })
   for (const [index, question] of [
     "Куда сходить?",
     "Что взять?",
     "Когда?",
   ].entries()) {
-    await page.getByLabel("Ваш вопрос").fill(question)
-    await page.getByRole("button", { name: "Спросить" }).click()
-    if (index < 2) await expect(replies).toHaveCount(index + 1)
+    const input = page.getByLabel("Ваш вопрос")
+    await input.fill(question)
+    if (index === 0) {
+      await input.press("Shift+Enter")
+      await expect(input).toHaveValue(question + "\n")
+    }
+    await input.press("Enter")
+    if (index < 2) {
+      await expect(replies).toHaveCount(index + 1)
+      await expect(log.getByText(question, { exact: true })).toBeVisible()
+      await expect(input).toHaveValue("")
+      await expect(input).toBeFocused()
+    }
   }
   await expect(
     page.getByRole("button", { name: "Перезагрузить страницу" })
@@ -387,6 +416,10 @@ test("Смена сессии скрывает вопрос и поздний о
   const submit = page.getByRole("button", { name: "Спросить" })
   await submit.click()
   await pending.promise
+  await expect(
+    page.getByRole("log").getByText("Куда сходить?", { exact: true })
+  ).toBeVisible()
+  await expect(page.getByText("Ищем ответ…")).toBeVisible()
   await expect(submit).toBeDisabled()
   await submit.evaluate((button) => button.closest("form")?.requestSubmit())
   await page.evaluate(() => {

@@ -217,6 +217,12 @@ body {
   font-weight: 400;
 }
 
+@media (width < 24rem) {
+  .phase-two-controls .notes-navigation [data-slot="button"] {
+    font-size: 0.75rem;
+  }
+}
+
 html:has([data-slot="notes-refresh"][open]) {
   overflow: hidden;
   scrollbar-gutter: stable;

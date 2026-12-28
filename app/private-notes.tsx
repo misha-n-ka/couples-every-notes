@@ -13,7 +13,6 @@ import { flushSync } from "react-dom"
 import {
   CalendarDays,
   CirclePlus,
-  Home,
   Link,
   Loader2Icon,
   LockKeyhole,
@@ -25,7 +24,6 @@ import {
 import { cn } from "cn"
 import { useSearchParams } from "next/navigation"
 
-import { Brand } from "./brand"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -63,8 +61,8 @@ import {
   type NoteView,
   type PrivateNote,
 } from "@/lib/private-note"
-import { AccountMenu } from "./account-menu"
 import { AccountPanel, sessionChannel } from "./account-panel"
+import { DashboardHeader } from "./dashboard-header"
 import Loading from "./loading"
 import {
   emptySchedule,
@@ -90,11 +88,6 @@ const titles: Record<Section, string> = {
   shared: "Общее",
   events: "События",
 }
-const sections = [
-  { id: "home", label: "Главная", Icon: Home },
-  { id: "mine", label: "Заметки", Icon: NotebookPen },
-  { id: "events", label: "События", Icon: CalendarDays },
-] as const
 
 function NoteBadge({
   visibility,
@@ -1420,47 +1413,11 @@ function PrivateNotes({
     <>
       <div hidden={paused}>
         <div className="phase-two-controls notes-shell min-h-dvh">
-          <header className="border-b bg-card">
-            <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-8 lg:grid lg:grid-cols-[1fr_auto_1fr]">
-              <Brand />
-              <nav
-                aria-label="Основная навигация"
-                className="notes-navigation fixed inset-x-0 bottom-0 z-30 flex justify-around gap-2 border-t bg-card/95 p-2 backdrop-blur lg:static lg:rounded-lg lg:border-0 lg:bg-muted lg:p-1"
-              >
-                {sections.map(({ id, Icon, label }) => {
-                  const active =
-                    section === id ||
-                    (id === "mine" &&
-                      (section === "shared" || section === "secret"))
-                  return (
-                    <Button
-                      key={id}
-                      variant={active ? "secondary" : "ghost"}
-                      data-active={active}
-                      aria-current={active ? "page" : undefined}
-                      className="h-auto min-w-0 flex-1 flex-col gap-1 py-2 lg:flex-none lg:flex-row lg:gap-2 lg:px-5 lg:data-[active=true]:bg-card lg:data-[active=true]:text-primary lg:data-[active=true]:shadow-sm"
-                      onClick={() => changeSection(id)}
-                    >
-                      <Icon aria-hidden="true" />
-                      {label}
-                    </Button>
-                  )
-                })}
-              </nav>
-              <div className="flex min-w-0 items-center justify-end gap-3">
-                {displayName && (
-                  <span
-                    className="min-w-0 truncate text-sm font-medium"
-                    dir="auto"
-                    title={displayName}
-                  >
-                    {displayName}
-                  </span>
-                )}
-                <AccountMenu />
-              </div>
-            </div>
-          </header>
+          <DashboardHeader
+            section={section}
+            displayName={displayName}
+            onSectionChange={changeSection}
+          />
           <main className="mx-auto grid max-w-6xl grid-cols-1 gap-6 px-4 pt-6 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:px-8 sm:pt-10 lg:pb-12">
             {saved && (
               <div className="notes-notification fixed inset-x-4 z-40 mx-auto flex max-w-sm items-center justify-between gap-2 rounded-2xl border bg-card p-2 shadow-card lg:right-4 lg:bottom-4 lg:left-auto">
