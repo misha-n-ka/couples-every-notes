@@ -18,7 +18,66 @@ env:
   NEXT_TELEMETRY_DISABLED: "1"
 
 jobs:
+  reuse:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      artifact_id: ${{ steps.promoted.outcome == 'success' && steps.promoted.outputs.artifact-id || '' }}
+      image_id: ${{ steps.candidate.outputs.image_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        id: checkout
+        continue-on-error: true
+        with:
+          persist-credentials: false
+      - name: Find tested PR image
+        id: candidate
+        if: steps.checkout.outcome == 'success'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: python3 .github/scripts/reuse_image.py "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$BEFORE" >> "$GITHUB_OUTPUT"
+      - name: Download PR image by immutable ID
+        id: download
+        if: steps.candidate.outcome == 'success' && steps.candidate.outputs.artifact_id != ''
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.candidate.outputs.run_id }}
+          artifact-ids: ${{ steps.candidate.outputs.artifact_id }}
+          path: ${{ runner.temp }}/candidate
+      - name: Verify the exact archive from the PR build
+        id: verify
+        if: steps.download.outcome == 'success'
+        continue-on-error: true
+        env:
+          EXPECTED: ${{ steps.candidate.outputs.checksum }}
+        run: |
+          cd "$RUNNER_TEMP/candidate"
+          actual=$(sha256sum image.tar)
+          test "${actual%% *}" = "$EXPECTED"
+      - name: Copy verified image into this run
+        id: promoted
+        if: steps.verify.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: verified-image-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/candidate/image.tar
+          retention-days: 1
+          compression-level: 1
+          if-no-files-found: error
+
   checks:
+    needs: reuse
+    if: ${{ !cancelled() && needs.reuse.outputs.artifact_id == '' }}
     name: checks
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -26,8 +85,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Test Codex review status logic
-        run: python3 -B -m unittest discover -s .github/scripts -p test_codex_review.py
+      - name: Test CI and Codex review logic
+        run: python3 -B -m unittest discover -s .github/scripts -p 'test_*.py'
       - name: Test release with a local Git remote
         run: bash .github/scripts/test-release-image.sh
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
@@ -56,6 +115,7 @@ jobs:
   e2e:
     name: e2e (${{ matrix.suite }})
     needs: build
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -108,9 +168,12 @@ jobs:
   build:
     name: build
     needs: checks
+    if: ${{ !cancelled() && needs.checks.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     outputs:
+      tree: ${{ steps.image.outputs.tree }}
+      checksum: ${{ steps.image.outputs.checksum }}
       image_id: ${{ steps.image.outputs.id }}
       artifact_id: ${{ steps.image_artifact.outputs.artifact-id }}
     steps:
@@ -120,41 +183,57 @@ jobs:
       - name: Build production image
         id: image
         run: |
+          echo "tree=$(git rev-parse HEAD^{tree})" >> "$GITHUB_OUTPUT"
           docker build --tag couples-dashboard:ci .
           printf 'id=%s\n' "$(docker image inspect --format '{{.Id}}' couples-dashboard:ci)" >> "$GITHUB_OUTPUT"
           docker save --output "$RUNNER_TEMP/image.tar" couples-dashboard:ci
+          echo "checksum=$(sha256sum "$RUNNER_TEMP/image.tar" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - name: Upload production image
         id: image_artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: production-image
           path: ${{ runner.temp }}/image.tar
-          retention-days: 1
+          retention-days: 7
           compression-level: 1
           overwrite: true
           if-no-files-found: error
 
   ci-gate:
     name: ci-gate
-    needs: [checks, e2e, build]
+    needs: [reuse, checks, e2e, build]
+    outputs:
+      artifact_id: ${{ needs.reuse.outputs.artifact_id || needs.build.outputs.artifact_id }}
+      image_id: ${{ needs.reuse.outputs.artifact_id && needs.reuse.outputs.image_id || needs.build.outputs.image_id }}
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
-      - name: Require every job to succeed
+      - name: Require full CI or verified reuse on main
         env:
+          REUSED: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.reuse.result == 'success' && needs.reuse.outputs.artifact_id != '' && needs.reuse.outputs.image_id != '' }}
           CHECKS_RESULT: ${{ needs.checks.result }}
           E2E_RESULT: ${{ needs.e2e.result }}
           BUILD_RESULT: ${{ needs.build.result }}
         run: |
+          if [[ "$REUSED" == true ]]; then
+            test "$CHECKS_RESULT" = skipped
+            test "$BUILD_RESULT" = skipped
+            test "$E2E_RESULT" = skipped
+            exit 0
+          fi
           test "$CHECKS_RESULT" = success
           test "$E2E_RESULT" = success
           test "$BUILD_RESULT" = success
+      # GitHub records these trusted build outputs in the jobs API.
+      - name: Tested image ${{ github.event.pull_request.number }} ${{ github.event.pull_request.base.sha }} ${{ needs.build.outputs.tree }} ${{ needs.build.outputs.artifact_id }} ${{ needs.build.outputs.image_id }} ${{ needs.build.outputs.checksum }}
+        if: github.event_name == 'pull_request' && github.base_ref == 'main'
+        run: echo "PR image passed both E2E suites"
 
   publish:
     name: Publish tested image to GHCR
-    needs: [build, ci-gate]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: ci-gate
+    if: ${{ !cancelled() && needs.ci-gate.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -167,11 +246,11 @@ jobs:
       - name: Download tested image
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          artifact-ids: ${{ needs.build.outputs.artifact_id }}
+          artifact-ids: ${{ needs.ci-gate.outputs.artifact_id }}
           path: ${{ runner.temp }}/production-image
       - name: Publish to GHCR
         env:
-          EXPECTED_IMAGE_ID: ${{ needs.build.outputs.image_id }}
+          EXPECTED_IMAGE_ID: ${{ needs.ci-gate.outputs.image_id }}
           GHCR_TOKEN: ${{ github.token }}
         run: bash .github/scripts/publish-image.sh
       - name: Record tested digest
