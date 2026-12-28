@@ -9,11 +9,7 @@ import type {
   AssistantResponse,
 } from "../../lib/assistant.ts"
 import type { PrivateNoteInput } from "../../lib/private-note.ts"
-import {
-  authSecret,
-  baseURL,
-  flowDatabaseURL,
-} from "../../tests/e2e/environment.ts"
+import { authSecret, baseURL, flowDatabaseURL } from "./environment.ts"
 
 async function loadServer() {
   const hooks = registerHooks({
