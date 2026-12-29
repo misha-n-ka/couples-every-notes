@@ -3,7 +3,7 @@ info:
   title: Couples Dashboard API
   version: 0.1.0
   description: |
-    API заметок, профиля, пары и сессии. Используйте origin приложения из
+    API заметок, AI-ассистента, профиля, пары и сессии. Используйте origin приложения из
     BETTER_AUTH_URL. Запросы на изменение сверяют Origin с этим значением.
     Приватные ответы используют Cache-Control: private, no-store.
 servers:
@@ -15,6 +15,8 @@ security:
 tags:
   - name: Notes
     description: Личные и общие заметки и события
+  - name: Assistant
+    description: Доступ к записям и личный диалог
   - name: Profile
     description: Имя пользователя
   - name: Pair
@@ -141,6 +143,197 @@ paths:
         "404": { $ref: "#/components/responses/NoteNotFound" }
         "409": { $ref: "#/components/responses/Conflict", description: SESSION_CHANGED }
         "503": { $ref: "#/components/responses/Unavailable", description: NOTE_DELETE_FAILED }
+  /api/ai/settings:
+    get:
+      operationId: getAiSettings
+      tags: [Assistant]
+      summary: Получить персональные настройки доступа
+      responses:
+        "200": { $ref: "#/components/responses/AiSettings" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    patch:
+      operationId: updateAiSettings
+      tags: [Assistant]
+      summary: Изменить одну категорию доступа
+      description: Изменение значения очищает личный диалог.
+      parameters:
+        - $ref: "#/components/parameters/SessionView"
+      requestBody:
+        required: true
+        description: До 2 КиБ.
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AiCategories"
+              minProperties: 1
+              maxProperties: 1
+            example: { sharedEvents: true }
+      responses:
+        "200": { $ref: "#/components/responses/AiSettings" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409":
+          {
+            $ref: "#/components/responses/Conflict",
+            description: SESSION_CHANGED,
+          }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /api/assistant:
+    post:
+      operationId: askAssistant
+      tags: [Assistant]
+      summary: Задать вопрос по разрешённым записям и сохранить ответ
+      parameters:
+        - $ref: "#/components/parameters/SessionView"
+        - $ref: "#/components/parameters/DialogVersion"
+        - name: X-Assistant-Context
+          in: header
+          description: Контекст из последнего ответа или истории.
+          schema: { type: string }
+      requestBody:
+        required: true
+        description: До 32 КиБ.
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [question]
+              properties:
+                question:
+                  type: string
+                  description: После обрезки пробелов от 1 до 1000 единиц UTF-16, без нулевого символа.
+                  minLength: 1
+                timeZone:
+                  type: string
+                  maxLength: 64
+                  default: Europe/Moscow
+                  description: Часовой пояс, поддерживаемый Intl.DateTimeFormat.
+                continuation:
+                  { $ref: "#/components/schemas/AssistantContinuation" }
+            example:
+              {
+                question: "Какие события пересекаются завтра?",
+                timeZone: Asia/Krasnoyarsk,
+              }
+      responses:
+        "200":
+          description: Результат и новая версия диалога
+          headers: &dialogHeaders
+            X-Session-View: { schema: { type: string } }
+            X-Dialog-Version: { schema: { type: string, format: uuid } }
+            X-Assistant-Context: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AssistantResult" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409":
+          description: SESSION_CHANGED, DIALOG_CHANGED или CONTEXT_CHANGED
+          headers:
+            X-Session-View: { schema: { type: string } }
+            X-Assistant-Context: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "422":
+          {
+            $ref: "#/components/responses/ValidationFailed",
+            description: INVALID_INPUT или INVALID_TIME_ZONE,
+          }
+        "429":
+          description: ASSISTANT_RATE_LIMITED
+          headers:
+            Retry-After: { schema: { type: integer, const: 60 } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "502":
+          {
+            $ref: "#/components/responses/Unavailable",
+            description: ASSISTANT_UNAVAILABLE при нарушении схемы ответа шлюза или недопустимом источнике,
+          }
+        "503": { $ref: "#/components/responses/Unavailable" }
+        "504":
+          {
+            $ref: "#/components/responses/Unavailable",
+            description: Истекло время ожидания,
+          }
+
+  /api/assistant/history:
+    parameters:
+      - $ref: "#/components/parameters/SessionView"
+    get:
+      operationId: getAssistantHistory
+      tags: [Assistant]
+      summary: Получить страницу личной истории
+      parameters:
+        - $ref: "#/components/parameters/DialogVersion"
+        - name: before
+          in: query
+          description: Курсор из предыдущего ответа, положительное целое до 9223372036854775807.
+          schema: { type: string, pattern: "^[1-9][0-9]{0,18}$" }
+      responses:
+        "200":
+          description: До 30 реплик от ранних к поздним внутри страницы
+          headers: *dialogHeaders
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [dialog, before]
+                properties:
+                  before:
+                    type: [string, "null"]
+                    description: Курсор к более ранним сообщениям или null в начале истории.
+                  dialog:
+                    type: array
+                    maxItems: 30
+                    items:
+                      type: object
+                      required: [question, result, contextReset]
+                      properties:
+                        question: { type: string }
+                        result: { $ref: "#/components/schemas/AssistantResult" }
+                        contextReset:
+                          type: boolean
+                          description: Контекст изменился после этой реплики.
+        "401": { description: Требуется вход }
+        "409": { description: Изменились сессия или диалог либо курсор устарел }
+        "422": { description: Некорректный курсор }
+        "503": { description: История недоступна }
+    delete:
+      operationId: clearAssistantHistory
+      tags: [Assistant]
+      summary: Удалить диалог текущего пользователя
+      parameters:
+        - name: X-Dialog-Version
+          in: header
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "204":
+          description: История очищена
+          headers:
+            X-Session-View: { schema: { type: string } }
+            X-Dialog-Version: { schema: { type: string, format: uuid } }
+        "401": { description: Требуется вход }
+        "403": { description: Недопустимый Origin }
+        "409":
+          {
+            description: Изменилась сессия или отсутствует актуальная версия диалога,
+          }
+        "503": { description: Не удалось очистить историю }
+
   /api/profile:
     get:
       operationId: getProfile
@@ -411,6 +604,11 @@ components:
       required: true
       description: Значение sessionView из GET /api/auth/get-session для текущей cookie-сессии.
       schema: { type: string }
+    DialogVersion:
+      name: X-Dialog-Version
+      in: header
+      description: Версия диалога из ответа сервера. Обязательна для GET с before, рекомендована для POST.
+      schema: { type: string, format: uuid }
   requestBodies:
     Auth:
       required: true
@@ -420,6 +618,15 @@ components:
           schema: { type: object }
           example: {}
   responses:
+    AiSettings:
+      description: Текущее состояние четырёх категорий, изначально все выключены
+      headers:
+        X-Session-View: { schema: { type: string } }
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/AiCategories"
+            required: [privateNotes, privateEvents, sharedNotes, sharedEvents]
     Note:
       description: Данные заметки
       headers:
@@ -491,6 +698,53 @@ components:
       description: Сервис временно недоступен
       content: *errorContent
   schemas:
+    AiCategories:
+      type: object
+      additionalProperties: false
+      properties:
+        privateNotes: { type: boolean }
+        privateEvents: { type: boolean }
+        sharedNotes: { type: boolean }
+        sharedEvents: { type: boolean }
+    AssistantContinuation:
+      type: object
+      additionalProperties: false
+      description: Подписанный сервером фрагмент истории до 8192 байт в JSON. Передавайте без изменений.
+      required: [turns, signature]
+      properties:
+        signature: { type: string, pattern: "^[A-Za-z0-9_-]{43}$" }
+        turns:
+          type: array
+          maxItems: 30
+          items:
+            type: object
+            additionalProperties: false
+            required: [question, answer]
+            properties:
+              question: { type: string }
+              answer: { type: string }
+    AssistantResult:
+      type: object
+      required: [answer, sources, partial, empty, timeZone, historyTruncated]
+      properties:
+        answer: { type: string }
+        sources:
+          type: array
+          items:
+            type: object
+            required: [id, title]
+            properties:
+              id: { type: string, format: uuid }
+              title: { type: string }
+        partial: { type: boolean, description: Поиск или выдача ограничены }
+        empty: { type: boolean, description: Нет данных для ответа }
+        timeZone: { type: string }
+        historyTruncated:
+          {
+            type: boolean,
+            description: Часть реплик исключена из контекста модели,
+          }
+        continuation: { $ref: "#/components/schemas/AssistantContinuation" }
     Error:
       type: object
       required: [code]
@@ -523,6 +777,9 @@ components:
           description: Ссылка HTTP(S). Пустая строка очищает ссылку.
         visibility: { type: string, enum: [private, shared] }
         isSecret: { type: boolean }
+        aiAllowed:
+          type: boolean
+          description: При создании по умолчанию true. Секретность и отключённая категория исключают запись. Запрет общей записи действует для обоих участников.
         schedule: { $ref: "#/components/schemas/Schedule" }
     NoteCreate:
       allOf:
@@ -548,7 +805,7 @@ components:
       allOf:
         - $ref: "#/components/schemas/NoteFields"
         - type: object
-          required: [id, title, description, link, visibility, isSecret, schedule, canEdit]
+          required: [id, title, description, link, visibility, isSecret, aiAllowed, schedule, canEdit]
           properties:
             id: { type: string, format: uuid }
             canEdit: { type: boolean }
