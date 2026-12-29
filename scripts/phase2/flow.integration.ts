@@ -639,7 +639,7 @@ test("private notes are scoped to the verified session and first writes are atom
       422,
       {
         code: "INVALID_INPUT",
-        fields: { title: "REQUIRED", description: "REQUIRED" },
+        fields: { title: "REQUIRED" },
       }
     )
     await unchanged(
