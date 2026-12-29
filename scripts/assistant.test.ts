@@ -195,7 +195,7 @@ function completion(answer: string, sources: number[]) {
   })
 }
 
-function intent(value: unknown = { intent: "ideas" }) {
+function intent(value: unknown = { intent: "ideas", start: null, end: null }) {
   return Response.json({
     choices: [{ message: { content: JSON.stringify(value) } }],
   })
@@ -536,8 +536,46 @@ test("provider receives bounded fields and server returns only approved sources"
   assert.equal(payload.model, "synthetic-model")
   assert.deepEqual(
     Object.keys(payload).sort(),
-    ["max_completion_tokens", "messages", "model"].sort()
+    ["max_completion_tokens", "messages", "model", "response_format"].sort()
   )
+  const first = JSON.parse(String(fetch.mock.calls[0].arguments[1]?.body))
+  const date = { type: ["string", "null"] }
+  for (const [format, name, properties] of [
+    [
+      first.response_format,
+      "assistant_intent",
+      {
+        intent: {
+          type: "string",
+          enum: ["ideas", "notes", "period", "overlap", "clarify"],
+        },
+        start: date,
+        end: date,
+      },
+    ],
+    [
+      payload.response_format,
+      "assistant_recommendation",
+      {
+        answer: { type: "string" },
+        sources: { type: "array", items: { type: "integer" } },
+      },
+    ],
+  ] as const) {
+    assert.deepEqual(format, {
+      type: "json_schema",
+      json_schema: {
+        name,
+        strict: true,
+        schema: {
+          type: "object",
+          properties,
+          required: Object.keys(properties),
+          additionalProperties: false,
+        },
+      },
+    })
+  }
   assert.doesNotMatch(
     JSON.stringify(payload),
     /private-marker|private\.invalid|11111111-1111/
@@ -950,12 +988,15 @@ test("rejects tampered continuation and changed session, model, settings or unci
 })
 
 test("strictly validates intent, dates and request time zone", async (t) => {
-  let value: unknown = { intent: "ideas" }
+  let value: unknown = { intent: "ideas", start: null, end: null }
   const fetch = t.mock.method(globalThis, "fetch", async () => intent(value))
   for (value of [
-    { intent: "unknown" },
+    { intent: "unknown", start: null, end: null },
+    { intent: "ideas" },
+    { intent: "ideas", start: null, end: "2026-01-01" },
+    { intent: "period", start: null, end: null },
     { intent: "notes", start: "2026-01-01", end: "2026-01-01" },
-    { intent: "ideas", extra: true },
+    { intent: "ideas", start: null, end: null, extra: true },
     { intent: "period" },
     { intent: "period", start: 1, end: "2026-01-01" },
   ]) {
@@ -1026,7 +1067,7 @@ test("continuation is bounded to 8 KiB and reports truncation", async (t) => {
 
 test("listing notes excludes events and needs no date or second model call", async (t) => {
   const fetch = t.mock.method(globalThis, "fetch", async () =>
-    intent({ intent: "notes" })
+    intent({ intent: "notes", start: null, end: null })
   )
   const body = JSON.stringify({ question: "Какие у меня есть заметки?" })
   const event: typeof note = {
@@ -1100,7 +1141,7 @@ test("period and overlap use stored event times, while clarify skips a second ca
     result.sources.map((source: { id: string }) => source.id).sort(),
     ["p", "s"]
   )
-  value = { intent: "clarify" }
+  value = { intent: "clarify", start: null, end: null }
   response = await POST(request())
   assert.equal(response.status, 200)
   assert.equal(fetch.mock.callCount(), 3)
