@@ -47,14 +47,15 @@ export function validateNoteText(
     ["title", title],
     ["description", description],
   ] as const) {
-    if (partial && input[field] === undefined) continue
+    if (input[field] === undefined && (partial || field === "description"))
+      continue
     if (
       typeof input[field] !== "string" ||
       value.includes("\0") ||
       !value.isWellFormed()
     ) {
       fields[field] = input[field] === undefined ? "REQUIRED" : "INVALID_TEXT"
-    } else if (!value) {
+    } else if (field === "title" && !value) {
       fields[field] = "REQUIRED"
     } else if (value.length > noteLimits[field]) {
       fields[field] = "TOO_LONG"
@@ -104,6 +105,37 @@ export function parseDate(value: unknown): value is string {
   )
 }
 
+function zoneFormatter(timeZone: string) {
+  return new Intl.DateTimeFormat("en-GB", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  })
+}
+
+function localTimeAt(instant: number, formatter: Intl.DateTimeFormat) {
+  const parts = Object.fromEntries(
+    formatter.formatToParts(instant).map(({ type, value }) => [type, value])
+  )
+  const year = parts.year.padStart(4, "0")
+  return `${year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}`
+}
+
+export function defaultEventEnd(start: string, timeZone: string): string {
+  if (!timeZone || start.length !== 16) return ""
+  const formatter = zoneFormatter(timeZone)
+  const instant = timestamp(start, formatter)
+  if (instant === undefined) return ""
+  const end = instant + 3_600_000
+  const local = localTimeAt(end, formatter).slice(0, 16)
+  return timestamp(local, formatter) === end ? local : ""
+}
+
 function timestamp(local: unknown, formatter: Intl.DateTimeFormat) {
   if (
     typeof local !== "string" ||
@@ -116,19 +148,15 @@ function timestamp(local: unknown, formatter: Intl.DateTimeFormat) {
   const wallTime = Date.parse(`${local}:00Z`)
   const observations = [wallTime - 86_400_000, wallTime, wallTime + 86_400_000]
   const matching = new Set<number>()
-  function localTimeAt(instant: number) {
-    const parts = Object.fromEntries(
-      formatter.formatToParts(instant).map(({ type, value }) => [type, value])
-    )
-    const year = parts.year.padStart(4, "0")
-    return `${year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}`
-  }
-
   // Try offsets around a transition to detect skipped or repeated wall times.
   for (const observation of observations) {
-    const offset = Date.parse(`${localTimeAt(observation)}Z`) - observation
+    const offset =
+      Date.parse(`${localTimeAt(observation, formatter)}Z`) - observation
     const instant = wallTime - offset
-    if (Number.isFinite(instant) && localTimeAt(instant) === `${local}:00`) {
+    if (
+      Number.isFinite(instant) &&
+      localTimeAt(instant, formatter) === `${local}:00`
+    ) {
       matching.add(instant)
     }
   }
@@ -169,16 +197,7 @@ function validateSchedule(input: unknown): NoteSchedule | null | undefined {
 
 export function timedRange(value: Extract<NoteSchedule, { kind: "timed" }>) {
   try {
-    const formatter = new Intl.DateTimeFormat("en-GB", {
-      timeZone: value.timeZone,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-      hourCycle: "h23",
-    })
+    const formatter = zoneFormatter(value.timeZone)
     const start = timestamp(value.start, formatter)
     const end = timestamp(value.end, formatter)
     if (start !== undefined && end !== undefined) return { start, end }
@@ -266,7 +285,6 @@ export function validateNoteInput(input: unknown): Validated<PrivateNoteInput> {
   const { operationKey } = value
   if (
     title === undefined ||
-    description === undefined ||
     typeof operationKey !== "string" ||
     !/^[\da-f]{8}-[\da-f]{4}-[1-8][\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(
       operationKey
@@ -277,7 +295,7 @@ export function validateNoteInput(input: unknown): Validated<PrivateNoteInput> {
   return {
     value: {
       title,
-      description,
+      description: description ?? "",
       link,
       visibility,
       isSecret: isSecret ?? visibility === "private",

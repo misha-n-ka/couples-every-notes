@@ -66,7 +66,6 @@ import { DashboardHeader } from "./dashboard-header"
 import Loading from "./loading"
 import {
   emptySchedule,
-  formatNoteSchedule,
   NoteCalendar,
   UpcomingEvents,
   NoteCardSchedule,
@@ -143,9 +142,11 @@ function NoteCard({
         <CardTitle className="line-clamp-2 text-xl/6 font-semibold tracking-tight wrap-anywhere">
           {note.title}
         </CardTitle>
-        <CardDescription className="line-clamp-3 text-base wrap-anywhere">
-          {note.description}
-        </CardDescription>
+        {note.description && (
+          <CardDescription className="line-clamp-3 text-base wrap-anywhere">
+            {note.description}
+          </CardDescription>
+        )}
         <div className="mt-auto grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2 self-stretch">
           {note.schedule && <NoteCardSchedule schedule={note.schedule} />}
           <div className="col-start-2 flex justify-end">
@@ -237,7 +238,7 @@ function NoteDetailsDialog({
                   ? "Запись недоступна"
                   : "Обновляем…")}
         </p>
-        {note && (
+        {note?.description && (
           <p className="text-base wrap-anywhere whitespace-pre-wrap">
             {note.description}
           </p>
@@ -245,7 +246,7 @@ function NoteDetailsDialog({
         {note?.schedule && (
           <p className="flex items-start gap-2 text-sm wrap-anywhere text-muted-foreground">
             <CalendarDays className="size-4 shrink-0" aria-hidden="true" />
-            {formatNoteSchedule(note.schedule)}
+            <NoteCardSchedule schedule={note.schedule} />
           </p>
         )}
         {link && (
@@ -285,16 +286,13 @@ function NoteDetailsDialog({
 
 const noteLabels = {
   title: "Название",
-  description: "Описание",
+  description: "Описание (необязательно)",
   link: "Ссылка (необязательно)",
 }
 
 function fieldMessage(field: NoteField, errors: NoteFields) {
   const code = errors[field]
-  if (code === "REQUIRED")
-    return field === "title"
-      ? "Добавьте название заметки"
-      : "Добавьте описание заметки"
+  if (code === "REQUIRED") return "Добавьте название заметки"
   if (code === "TOO_LONG") return `Допустимо до ${noteLimits[field]} символов`
   if (code === "INVALID_URL")
     return "Введите ссылку, которая начинается с https:// или http://"
@@ -357,7 +355,11 @@ function AddNoteDialog({
     link: note?.link ?? "",
   }
   const initialSchedule: ScheduleDraft = note?.schedule
-    ? { ...emptySchedule, ...note.schedule }
+    ? {
+        ...emptySchedule,
+        ...note.schedule,
+        manualEnd: note.schedule.kind === "timed",
+      }
     : { ...emptySchedule, kind: scheduleEnabled ? "all-day" : "none" }
   const isShared = note ? note.visibility === "shared" : createShared
   const [values, setValues] = useState(initialValues)
@@ -668,7 +670,7 @@ function AddNoteDialog({
                   </FieldLabel>
                   <Control
                     id={`note-${field}`}
-                    required={field !== "link"}
+                    required={field === "title"}
                     readOnly={busy}
                     className={
                       field === "description"

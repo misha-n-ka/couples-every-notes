@@ -7,6 +7,14 @@ import { useEffect, useMemo, useState, type ReactNode } from "react"
 
 import { Button } from "@/components/ui/button"
 import { Calendar } from "@/components/ui/calendar"
+import {
+  Combobox,
+  ComboboxContent,
+  ComboboxEmpty,
+  ComboboxInput,
+  ComboboxItem,
+  ComboboxList,
+} from "@/components/ui/combobox"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { NativeSelect } from "@/components/ui/native-select"
@@ -16,8 +24,10 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from "@/components/ui/popover"
+import cityNames from "@/lib/time-zone-cities.json"
 import { formatTimeInput } from "@/lib/notes"
 import {
+  defaultEventEnd,
   timedRange,
   type NoteSchedule,
   type PrivateNote,
@@ -28,6 +38,7 @@ export type ScheduleDraft = {
   date: string
   start: string
   end: string
+  manualEnd: boolean
   timeZone: string
 }
 
@@ -36,7 +47,8 @@ export const emptySchedule: ScheduleDraft = {
   date: "",
   start: "",
   end: "",
-  timeZone: "Europe/Moscow",
+  manualEnd: false,
+  timeZone: "",
 }
 
 const dateLabel = new Intl.DateTimeFormat("ru-RU", {
@@ -44,10 +56,8 @@ const dateLabel = new Intl.DateTimeFormat("ru-RU", {
   timeZone: "UTC",
 })
 
-export function formatNoteSchedule(schedule: NoteSchedule) {
-  return schedule.kind === "all-day"
-    ? `${dateLabel.format(new Date(schedule.date))}, весь день`
-    : `${schedule.start.replace("T", " ")} — ${schedule.end.replace("T", " ")} (${schedule.timeZone})`
+function eventDate(date: string) {
+  return dateLabel.format(new Date(date)).replace(/\s*г\.$/, "")
 }
 
 export function NoteCardSchedule({ schedule }: { schedule: NoteSchedule }) {
@@ -55,9 +65,7 @@ export function NoteCardSchedule({ schedule }: { schedule: NoteSchedule }) {
   if (schedule.kind === "all-day") {
     return (
       <span className={className}>
-        <time dateTime={schedule.date}>
-          {dateLabel.format(new Date(schedule.date))}
-        </time>
+        <time dateTime={schedule.date}>{eventDate(schedule.date)}</time>
         {", весь день"}
       </span>
     )
@@ -68,14 +76,14 @@ export function NoteCardSchedule({ schedule }: { schedule: NoteSchedule }) {
   return (
     <span className={className}>
       <time dateTime={schedule.start}>
-        {dateLabel.format(new Date(startDate))}, {startTime}
+        {eventDate(startDate)}, {startTime}
       </time>
-      {" — "}
+      {startDate === endDate ? "–" : " — "}
       <time
         className={startDate === endDate ? undefined : "block"}
         dateTime={schedule.end}
       >
-        {startDate !== endDate && `${dateLabel.format(new Date(endDate))}, `}
+        {startDate !== endDate && `${eventDate(endDate)}, `}
         {endTime}
       </time>
       <span className="block text-xs font-normal text-muted-foreground">
@@ -140,6 +148,61 @@ function DateField({
   )
 }
 
+// Unicode ICU 79.1 zoneStrings.ec (ru). Chromium can return English names for ru.
+const cities: Readonly<Record<string, string | undefined>> = cityNames
+
+function TimeZonePicker({
+  value,
+  onChange,
+  busy,
+}: {
+  value: string
+  onChange: (zone: string) => void
+  busy: boolean
+}) {
+  const [zones] = useState(() => {
+    const names = new Set([...Intl.supportedValuesOf("timeZone"), "UTC"])
+    if (value) names.add(value)
+    return Array.from(names, (timeZone) => {
+      const location = timeZone.replaceAll("_", " ")
+      const name = cities[timeZone]
+      return {
+        value: timeZone,
+        label: name ? `${name} · ${location}` : location,
+      }
+    }).sort((a, b) => a.label.localeCompare(b.label, "ru"))
+  })
+  return (
+    <Field className="gap-(--space-2)">
+      <FieldLabel htmlFor="note-event-zone">Часовой пояс</FieldLabel>
+      <Combobox
+        items={zones}
+        value={zones.find((zone) => zone.value === value) ?? null}
+        onValueChange={(zone) => onChange(zone?.value ?? "")}
+        required
+        disabled={busy}
+      >
+        <ComboboxInput
+          id="note-event-zone"
+          placeholder="Поиск по городу"
+          onFocus={(event) => event.currentTarget.select()}
+          disabled={busy}
+        />
+        <ComboboxContent>
+          <ComboboxEmpty>Город не найден</ComboboxEmpty>
+          <ComboboxList>
+            {(zone: (typeof zones)[number]) => (
+              <ComboboxItem key={zone.value} value={zone}>
+                {zone.label}
+              </ComboboxItem>
+            )}
+          </ComboboxList>
+        </ComboboxContent>
+      </Combobox>
+    </Field>
+  )
+}
+
 export function NoteScheduleFields({
   value,
   onChange,
@@ -149,6 +212,15 @@ export function NoteScheduleFields({
   onChange: (value: ScheduleDraft) => void
   busy: boolean
 }) {
+  function updateStart(start: string, timeZone: string) {
+    onChange({
+      ...value,
+      start,
+      timeZone,
+      end: value.manualEnd ? value.end : defaultEventEnd(start, timeZone),
+    })
+  }
+
   return (
     <fieldset className="grid min-w-0 gap-(--space-3) rounded-(--radius-card) border border-border-default p-(--space-3)">
       <legend className="px-(--space-1) text-sm font-semibold text-text-primary">
@@ -163,7 +235,11 @@ export function NoteScheduleFields({
           onChange={(event) => {
             const kind = event.target.value
             if (kind === "none" || kind === "all-day" || kind === "timed") {
-              onChange({ ...value, kind })
+              const timeZone =
+                kind === "timed" && !value.timeZone
+                  ? Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
+                  : value.timeZone
+              onChange({ ...value, kind, timeZone })
             }
           }}
         >
@@ -193,11 +269,11 @@ export function NoteScheduleFields({
           ).map(([field, label]) => {
             const [date, time = ""] = value[field].split("T")
             const id = `note-event-${field}`
-            const update = (nextDate: string, nextTime: string) =>
-              onChange({
-                ...value,
-                [field]: nextDate || nextTime ? `${nextDate}T${nextTime}` : "",
-              })
+            const update = (nextDate: string, nextTime: string) => {
+              const next = nextDate || nextTime ? `${nextDate}T${nextTime}` : ""
+              if (field === "start") return updateStart(next, value.timeZone)
+              onChange({ ...value, end: next, manualEnd: true })
+            }
             return (
               <div
                 className="grid min-w-0 gap-(--space-2) sm:grid-cols-[minmax(0,1fr)_8rem]"
@@ -233,26 +309,11 @@ export function NoteScheduleFields({
               </div>
             )
           })}
-          <Field className="gap-(--space-2)">
-            <FieldLabel htmlFor="note-event-zone">Часовой пояс</FieldLabel>
-            <Input
-              id="note-event-zone"
-              className="rounded-(--radius-control) border-border-default bg-surface-card px-(--space-3) text-text-primary"
-              list="note-event-zones"
-              required
-              disabled={busy}
-              value={value.timeZone}
-              onChange={(event) =>
-                onChange({ ...value, timeZone: event.target.value })
-              }
-            />
-            <datalist id="note-event-zones">
-              {Intl.supportedValuesOf("timeZone").map((zone) => (
-                <option key={zone} value={zone} />
-              ))}
-              <option value="UTC" />
-            </datalist>
-          </Field>
+          <TimeZonePicker
+            value={value.timeZone}
+            onChange={(zone) => updateStart(value.start, zone)}
+            busy={busy}
+          />
         </>
       )}
     </fieldset>

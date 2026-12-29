@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 
 import {
+  defaultEventEnd,
   noteLimits,
   validateNoteInput,
   validateNotePatch,
@@ -11,7 +12,7 @@ import {
 const operationKey = "abcdef01-abcd-4abc-8abc-0123456789ab"
 const input = { title: "Идея", description: "Текст", operationKey }
 
-test("trims required text and checks its limits after trimming", () => {
+test("trims note text and checks its limits after trimming", () => {
   const title = "а".repeat(noteLimits.title)
   const description = "б".repeat(noteLimits.description)
   assert.deepEqual(
@@ -47,7 +48,6 @@ test("trims required text and checks its limits after trimming", () => {
       .fields,
     {
       title: "REQUIRED",
-      description: "REQUIRED",
     }
   )
   assert.deepEqual(
@@ -57,6 +57,43 @@ test("trims required text and checks its limits after trimming", () => {
       description: "INVALID_TEXT",
     }
   )
+})
+
+test("allows missing descriptions on create and clears only explicit edits", () => {
+  const draft = { title: "Идея", operationKey }
+  assert.equal(validateNoteInput(draft).value?.description, "")
+  assert.equal(
+    validateNoteInput({
+      ...draft,
+      schedule: { kind: "all-day", date: "2026-12-30" },
+    }).value?.description,
+    ""
+  )
+  assert.deepEqual(validateNotePatch({ description: "  " }).value, {
+    description: "",
+  })
+  assert.deepEqual(validateNotePatch({ title: "План" }).value, {
+    title: "План",
+  })
+  assert.equal(
+    validateNotePatch({ description: null }).fields?.description,
+    "INVALID_TEXT"
+  )
+})
+
+test("suggests one elapsed hour only for unambiguous event times", () => {
+  assert.equal(
+    defaultEventEnd("2026-12-30T18:00", "Asia/Krasnoyarsk"),
+    "2026-12-30T19:00"
+  )
+  assert.equal(defaultEventEnd("2026-12-31T23:30", "UTC"), "2027-01-01T00:30")
+  assert.equal(
+    defaultEventEnd("2026-03-29T01:30", "Europe/Berlin"),
+    "2026-03-29T03:30"
+  )
+  assert.equal(defaultEventEnd("2026-10-25T01:30", "Europe/Berlin"), "")
+  assert.equal(defaultEventEnd("2026-03-29T02:30", "Europe/Berlin"), "")
+  assert.equal(defaultEventEnd("2026-12-30T18:", "UTC"), "")
 })
 
 test("normalizes HTTP(S) links and rejects malformed or oversized URLs", () => {

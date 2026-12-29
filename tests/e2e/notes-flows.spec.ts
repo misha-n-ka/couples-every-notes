@@ -181,6 +181,70 @@ test("личная заметка: создание, просмотр, изме�
   })
 })
 
+test("событие без описания сохраняет выбранную зону и ручное окончание", async ({
+  account,
+}) => {
+  const { page } = account
+  await page.goto("/")
+  await expect(
+    page.getByRole("heading", { name: "Главная", exact: true })
+  ).toBeVisible()
+  await openSection(page, "events")
+  await page.getByRole("button", { name: "Добавить событие" }).click()
+  const dialog = page.getByRole("dialog", { name: "Новое событие" })
+  await dialog.getByLabel("Название").fill("Прогулка")
+  await dialog.getByLabel("Расписание").selectOption("timed")
+  const zone = dialog.getByLabel("Часовой пояс")
+  const device = await page.evaluate(
+    () => Intl.DateTimeFormat().resolvedOptions().timeZone
+  )
+  expect(await zone.inputValue()).toContain(device.replaceAll("_", " "))
+  await zone.fill("Красноярск")
+  await page.getByRole("option", { name: /Asia\/Krasnoyarsk/ }).click()
+  await dialog.getByRole("button", { name: "Дата начала" }).click()
+  await page
+    .locator('[data-slot="popover-content"] button[data-day]')
+    .first()
+    .click()
+  const start = dialog.getByLabel("Время начала")
+  const end = dialog.getByLabel("Время окончания")
+  await start.fill("1800")
+  await expect(end).toHaveValue("19:00")
+  await start.fill("1830")
+  await expect(end).toHaveValue("19:30")
+  await end.fill("2100")
+  await start.fill("1900")
+  await expect(end).toHaveValue("21:00")
+  const saved = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === "/api/notes" &&
+      response.request().method() === "POST"
+  )
+  await dialog.getByRole("button", { name: "Сохранить заметку" }).click()
+  const response = await saved
+  expect(response.status()).toBe(201)
+  const { note }: { note: PrivateNote } = await response.json()
+  expect(note.description).toBe("")
+  expect(note.schedule).toMatchObject({
+    kind: "timed",
+    timeZone: "Asia/Krasnoyarsk",
+    end: expect.stringMatching(/T21:00$/),
+  })
+  await expect(dialog).toBeHidden()
+  await openSection(page, "mine")
+  await page.getByRole("button", { name: "Открыть заметку «Прогулка»" }).click()
+  const details = page.getByRole("dialog", { name: "Прогулка" })
+  await expect(details).toContainText(/\d+ [а-я]+ \d{4}, 19:00–21:00/)
+  await details.getByRole("button", { name: "Закрыть" }).click()
+  await page
+    .getByRole("button", { name: "Редактировать заметку «Прогулка»" })
+    .click()
+  const editor = page.getByRole("dialog")
+  await editor.getByLabel("Время начала").fill("1700")
+  await expect(editor.getByLabel("Время окончания")).toHaveValue("21:00")
+  await expect(editor.getByLabel("Часовой пояс")).toHaveValue(/Krasnoyarsk/)
+})
+
 test("секретная заметка доступна только автору и скрыта из других разделов", async ({
   account,
   otherAccount,
