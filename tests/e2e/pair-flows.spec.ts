@@ -724,6 +724,36 @@ test("ACC-06: настройки, отмена, уведомление посл�
   }
 })
 
+test("ACC-06: черновик с главной сохраняется при сбое загрузки статуса пары", async ({
+  account: a,
+  otherAccount: b,
+}) => {
+  expect(await accept(b, await issue(a))).toBe(200)
+  await createNote(b)
+  await a.page.route("**/api/pair", (route) => route.fulfill({ status: 503 }))
+  await a.page.goto("/")
+  await a.page
+    .getByRole("button", { name: "Редактировать заметку «План»" })
+    .click()
+  await a.page.getByLabel("Название").fill("Личный черновик")
+  const pairId = (await status(b)).pair!.id
+  const leave = await b.context.request.post("/api/pair/leave", {
+    headers: await sessionHeaders(b),
+    data: { pairId },
+  })
+  expect(leave.status()).toBe(200)
+  await a.page.unroute("**/api/pair")
+  await a.page.evaluate(() => window.dispatchEvent(new Event("focus")))
+  await a.page.getByRole("button", { name: "Сохранить в личную копию" }).click()
+  await expect(a.page.getByRole("dialog")).toHaveCount(0)
+  const { notes } = await (
+    await a.context.request.get("/api/notes?view=mine")
+  ).json()
+  expect(notes).toMatchObject([
+    { title: "Личный черновик", visibility: "private" },
+  ])
+})
+
 test("ACC-06: сбой до фиксации, квота, пагинация и защита версии личной копии", async ({
   account: a,
   otherAccount: b,
@@ -771,6 +801,13 @@ test("ACC-06: сбой до фиксации, квота, пагинация и 
     ).json()
     expect(first.notes).toHaveLength(1000)
     expect(first.before).toBeTruthy()
+    const boundary = first.notes.at(-1)
+    expect(boundary.title).toMatch(/^Запись /)
+    const deleted = await a.context.request.delete(
+      "/api/notes/" + boundary.id,
+      { headers }
+    )
+    expect(deleted.status()).toBe(204)
     const second = await (
       await a.context.request.get("/api/notes?view=mine&before=" + first.before)
     ).json()

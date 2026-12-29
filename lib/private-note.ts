@@ -6,6 +6,7 @@ export type NoteSchedule =
 
 export type PrivateNote = {
   revision: number
+  pairId: string | null
   id: string
   title: string
   description: string

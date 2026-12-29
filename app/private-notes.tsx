@@ -1465,7 +1465,7 @@ function PrivateNotes({
     addTrigger.current = trigger
     setSaved(undefined)
     setSelected(null)
-    setDraft({ note, schedule, pairId: pairStatus?.pair?.id })
+    setDraft({ note, schedule, pairId: note.pairId ?? undefined })
   }
 
   function changeSection(next: Section) {

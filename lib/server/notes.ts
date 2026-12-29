@@ -32,6 +32,7 @@ import {
 
 const noteFields = {
   revision: notes.revision,
+  pairId: notes.pairId,
   id: notes.id,
   title: notes.title,
   description: notes.description,
@@ -81,8 +82,12 @@ function readableNotes(
 ) {
   return tx
     .select({
-      ...noteFields,
-      canEdit: sql<boolean>`coalesce(${canEdit}, false)`,
+      note: {
+        ...noteFields,
+        canEdit: sql<boolean>`coalesce(${canEdit}, false)`,
+      },
+      // JavaScript Date would truncate the microseconds used by PostgreSQL ordering.
+      createdAt: sql<string>`to_char(${notes.createdAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
     })
     .from(notes)
     .innerJoin(profiles, eq(notes.authorProfileId, profiles.id))
@@ -100,7 +105,11 @@ async function setNoteAccess(tx: Transaction, userId: string) {
   )
 }
 
-export function listNotes(userId: string, view: NoteView, before?: string) {
+export function listNotes(
+  userId: string,
+  view: NoteView,
+  before?: { createdAt: string; id: string }
+) {
   const accessRules = access(userId)
   const filter = {
     mine: and(accessRules.mine, eq(notes.isSecret, false)),
@@ -120,7 +129,7 @@ export function listNotes(userId: string, view: NoteView, before?: string) {
         and(
           filter,
           before
-            ? sql`(${notes.createdAt},${notes.id}) < (select cursor_note.created_at,cursor_note.id from note cursor_note where cursor_note.id = ${before}::uuid)`
+            ? sql`(${notes.createdAt},${notes.id}) < (${before.createdAt}::timestamptz, ${before.id}::uuid)`
             : undefined
         )
       )
@@ -196,10 +205,10 @@ export function getNote(userId: string, id: string) {
   const accessRules = access(userId)
   return db.transaction(async (tx) => {
     await setNoteAccess(tx, userId)
-    const [note] = await readableNotes(tx, accessRules.edit)
+    const [row] = await readableNotes(tx, accessRules.edit)
       .where(and(eq(notes.id, id), accessRules.read))
       .limit(1)
-    return note
+    return row?.note
   })
 }
 
@@ -279,8 +288,8 @@ export function createNote(
       .for("update")
 
     await setNoteAccess(tx, identity.userId)
-    const [existing] = await tx
-      .select({ ...noteFields, pairId: notes.pairId })
+    const [note] = await tx
+      .select(noteFields)
       .from(notes)
       .where(
         and(
@@ -288,10 +297,9 @@ export function createNote(
           eq(notes.operationKey, input.operationKey)
         )
       )
-    if (existing) {
-      const { pairId: earlierPairId, ...note } = existing
+    if (note) {
       if (
-        earlierPairId !== pairId ||
+        note.pairId !== pairId ||
         note.title !== input.title ||
         note.description !== input.description ||
         note.link !== input.link ||
