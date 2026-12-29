@@ -50,6 +50,13 @@
       "when": 1798546200000,
       "tag": "0006_assistant_messages",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798632600000,
+      "tag": "0007_pair_close",
+      "breakpoints": true
     }
   ]
 }

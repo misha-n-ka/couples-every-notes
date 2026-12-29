@@ -222,7 +222,7 @@ export function NoteScheduleFields({
   }
 
   return (
-    <fieldset className="grid min-w-0 gap-(--space-3) rounded-(--radius-card) border border-border-default p-(--space-3)">
+    <fieldset className="grid min-w-0 grid-cols-1 gap-(--space-3) rounded-(--radius-card) border border-border-default p-(--space-3)">
       <legend className="px-(--space-1) text-sm font-semibold text-text-primary">
         Событие
       </legend>
@@ -276,7 +276,7 @@ export function NoteScheduleFields({
             }
             return (
               <div
-                className="grid min-w-0 gap-(--space-2) sm:grid-cols-[minmax(0,1fr)_8rem]"
+                className="grid min-w-0 grid-cols-1 gap-(--space-2) sm:grid-cols-[minmax(0,1fr)_8rem]"
                 key={field}
               >
                 <Field className="min-w-0 gap-(--space-2)">
@@ -457,8 +457,7 @@ export function NoteCalendar({
             event: (date) => matches(calendarDate(date)).length > 0,
           }}
           modifiersClassNames={{
-            event:
-              "font-semibold underline decoration-action-primary decoration-2 underline-offset-4",
+            event: "calendar-event",
           }}
         />
       </div>

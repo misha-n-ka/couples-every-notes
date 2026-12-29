@@ -2,6 +2,51 @@ import type { Page, TestInfo } from "@playwright/test"
 import type { PrivateNote } from "../../lib/private-note"
 import { expect, test } from "./fixtures"
 
+async function expectEditorFits(page: Page) {
+  const panel = page.locator(".note-compose form > div").first()
+  await expect(panel).toBeVisible()
+  const original = page.viewportSize()
+  for (const size of [
+    { width: 320, height: 560 },
+    { width: 1280, height: 800 },
+  ]) {
+    await page.setViewportSize(size)
+    await expect
+      .poll(() =>
+        panel.evaluate((el) => {
+          const bounds = el.getBoundingClientRect()
+          return (
+            el.scrollWidth <= el.clientWidth &&
+            [
+              ...el.querySelectorAll(
+                'input:not([aria-hidden="true"]),textarea,select'
+              ),
+            ].every((field) => {
+              const rect = field.getBoundingClientRect()
+              if (rect.width <= 1) return true // Служебное поле переключателя Base UI.
+              return (
+                rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1
+              )
+            })
+          )
+        })
+      )
+      .toBe(true)
+    if (size.width === 320)
+      expect(
+        await panel.evaluate((el) => {
+          const initial = el.scrollTop
+          el.scrollTop = el.scrollHeight
+          const ok =
+            el.scrollTop > 0 && getComputedStyle(el).overflowY === "auto"
+          el.scrollTop = initial
+          return ok
+        })
+      ).toBe(true)
+  }
+  if (original) await page.setViewportSize(original)
+}
+
 async function openSection(
   page: Page,
   section: "home" | "mine" | "secret" | "events"
@@ -62,6 +107,7 @@ async function createNote(
   const dialog = page.getByRole("dialog", {
     name: event ? "Новое событие" : "Новая заметка",
   })
+  await expectEditorFits(page)
   await dialog.getByLabel("Название").fill(title)
   await dialog.getByLabel("Описание").fill("Текст тестовой заметки")
   if (secret)
@@ -136,6 +182,7 @@ test("личная заметка: создание, просмотр, изме�
       .getByRole("button", { name: `Редактировать заметку «${title}»` })
       .click()
     const dialog = page.getByRole("dialog", { name: "Редактировать заметку" })
+    await expectEditorFits(page)
     await dialog.getByLabel("Название").fill(updated)
     const response = page.waitForResponse(
       (candidate) =>
@@ -192,8 +239,10 @@ test("событие без описания сохраняет выбранну
   await openSection(page, "events")
   await page.getByRole("button", { name: "Добавить событие" }).click()
   const dialog = page.getByRole("dialog", { name: "Новое событие" })
+  await page.setViewportSize({ width: 320, height: 680 })
   await dialog.getByLabel("Название").fill("Прогулка")
   await dialog.getByLabel("Расписание").selectOption("timed")
+  await expectEditorFits(page)
   const zone = dialog.getByLabel("Часовой пояс")
   const device = await page.evaluate(
     () => Intl.DateTimeFormat().resolvedOptions().timeZone
@@ -240,6 +289,7 @@ test("событие без описания сохраняет выбранну
     .getByRole("button", { name: "Редактировать заметку «Прогулка»" })
     .click()
   const editor = page.getByRole("dialog")
+  await expectEditorFits(page)
   await editor.getByLabel("Время начала").fill("1700")
   await expect(editor.getByLabel("Время окончания")).toHaveValue("21:00")
   await expect(editor.getByLabel("Часовой пояс")).toHaveValue(/Krasnoyarsk/)
@@ -351,4 +401,45 @@ test("выход отзывает сессию, заметка сохраняе�
     ).toBeVisible()
     await capture(page, testInfo, "note-after-reauthentication")
   })
+})
+
+test("полоски событий под 5 и 15 числом одинаковой ширины", async ({
+  account: { page },
+}) => {
+  await page.route("**/api/notes?view=events", async (route) => {
+    const response = await route.fetch()
+    const notes = ["05", "15"].map((day) => ({
+      id: crypto.randomUUID(),
+      title: day,
+      description: "",
+      link: null,
+      visibility: "private",
+      isSecret: false,
+      aiAllowed: true,
+      canEdit: true,
+      schedule: { kind: "all-day", date: "2026-08-" + day },
+    }))
+    await route.fulfill({ response, json: { notes } })
+  })
+  await page.goto("/?section=events&date=2026-08-05")
+  const days = page.locator(
+    'button[data-day="2026-08-05"],button[data-day="2026-08-15"]'
+  )
+  await expect(days).toHaveCount(2)
+  expect(
+    await days.evaluateAll((buttons) =>
+      buttons.every((button) => {
+        const style = getComputedStyle(button, "::after")
+        return (
+          style.translate.startsWith("-50%") &&
+          Math.abs(parseFloat(style.left) - button.clientWidth / 2) < 1
+        )
+      })
+    )
+  ).toBe(true)
+  const widths = await days.evaluateAll((buttons) =>
+    buttons.map((b) => parseFloat(getComputedStyle(b, "::after").width))
+  )
+  expect(widths[0]).toBeGreaterThan(10)
+  expect(widths[1]).toBe(widths[0])
 })

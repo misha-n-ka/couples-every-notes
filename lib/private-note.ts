@@ -5,6 +5,7 @@ export type NoteSchedule =
   | { kind: "timed"; start: string; end: string; timeZone: string }
 
 export type PrivateNote = {
+  revision: number
   id: string
   title: string
   description: string

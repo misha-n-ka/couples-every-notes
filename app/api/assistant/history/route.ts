@@ -45,7 +45,13 @@ export async function GET(request: Request) {
     headers.set("X-Assistant-Context", contextId)
     if (cursor && rows[0]?.id.toString() !== cursor) return fail(409)
     let newer = cursor ? rows.shift()!.contextId : contextId
-    if (rows.some((row) => !sameAssistantAccess(row.contextId, contextId)))
+    if (
+      rows.some(
+        (row) =>
+          row.contextId !== "archived" &&
+          !sameAssistantAccess(row.contextId, contextId)
+      )
+    )
       return fail(409)
     const page = rows.slice(0, 30)
     const before = rows.length > 30 ? page.at(-1)!.id.toString() : null
@@ -62,6 +68,13 @@ export async function GET(request: Request) {
       .reverse()
     const last = dialog.at(-1)
     if (!cursor && last && !last.contextReset && count) {
+      // Переписка до выхода доступна только для чтения.
+      const window = page.slice(0, count)
+      if (
+        window.length !== count ||
+        window.some((row) => row.contextId !== contextId)
+      )
+        return fail(409)
       const turns = dialog.slice(-count).map((item) => ({
         question: item.question,
         answer: item.result.answer || "Совпадений не найдено.",

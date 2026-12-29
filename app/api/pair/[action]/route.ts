@@ -7,6 +7,7 @@ import {
 import {
   acceptPairInvitation,
   createPairInvitation,
+  leavePair,
   previewPairInvitation,
 } from "@/lib/server/pair"
 
@@ -20,7 +21,12 @@ export async function POST(
   const error = (status: number, code: string) =>
     Response.json({ code }, { status, headers })
   const { action } = await params
-  if (action !== "invite" && action !== "accept" && action !== "preview")
+  if (
+    action !== "invite" &&
+    action !== "accept" &&
+    action !== "preview" &&
+    action !== "leave"
+  )
     return error(404, "NOT_FOUND")
   if (request.headers.get("Origin") !== authOrigin)
     return error(403, "INVALID_ORIGIN")
@@ -49,6 +55,20 @@ export async function POST(
       const link = new URL("/pair/accept", authOrigin)
       link.hash = "/" + result.token
       return Response.json({ link: link.href }, { headers })
+    }
+
+    if (action === "leave") {
+      const pairId = "pairId" in parsed.value ? parsed.value.pairId : undefined
+      if (
+        typeof pairId !== "string" ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(
+          pairId
+        )
+      )
+        return error(422, "INVALID_INPUT")
+      const result = await leavePair(identity, pairId)
+      if (result.status !== 200) return error(result.status, result.code)
+      return Response.json({ ok: true }, { headers })
     }
 
     const token = "token" in parsed.value ? parsed.value.token : undefined

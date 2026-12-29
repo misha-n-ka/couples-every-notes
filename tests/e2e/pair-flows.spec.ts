@@ -585,3 +585,250 @@ test("D: внутренняя ошибка callback возвращает к пр
   )
   expect((await status(a)).hasInvitation).toBe(true)
 })
+
+test("ACC-06: отказ постороннему, одновременный выход, копии, повтор после новой пары", async ({
+  account: a,
+  otherAccount: b,
+  thirdAccount: c,
+}) => {
+  expect(await accept(b, await issue(a))).toBe(200)
+  const pairId = (await status(a)).pair!.id
+  const settings = "/api/ai/settings"
+  const headers = await sessionHeaders(a)
+  const oldSettings = await a.context.request.get(settings)
+  expect(oldSettings.headers()["x-pair-id"]).toBe(pairId)
+  const enable = (key: string) =>
+    a.context.request.patch(settings, {
+      headers: { ...headers, "X-Pair-Id": key },
+      data: { sharedNotes: true },
+    })
+  expect((await enable(pairId)).status()).toBe(200)
+  const original = await createNote(a)
+  const personal = await createNote(b, false)
+  const schedules = [
+    { kind: "all-day", date: "2026-12-30" },
+    {
+      kind: "timed",
+      start: "2026-12-30T23:30",
+      end: "2026-12-31T01:00",
+      timeZone: "Asia/Krasnoyarsk",
+    },
+  ]
+  for (const schedule of schedules) {
+    const res = await a.context.request.post("/api/notes", {
+      headers,
+      data: {
+        operationKey: randomUUID(),
+        title: schedule.kind,
+        visibility: "shared",
+        isSecret: false,
+        aiAllowed: false,
+        schedule,
+      },
+    })
+    expect(res.status()).toBe(201)
+  }
+  const leave = async (member: TestAccount) =>
+    member.context.request.post("/api/pair/leave", {
+      headers: await sessionHeaders(member),
+      data: { pairId },
+    })
+  expect((await leave(c)).status()).toBe(409)
+  const results = await Promise.all([leave(a), leave(b)])
+  expect(results.map((r) => r.status()).sort()).toEqual([200, 409])
+  expect((await enable(pairId)).status()).toBe(409)
+  expect((await enable("none")).status()).toBe(200)
+  const copies: string[] = []
+  for (const member of [a, b]) {
+    expect((await status(member)).pair).toBeNull()
+    await denied(member, original)
+    const { notes } = await (
+      await member.context.request.get("/api/notes?view=mine")
+    ).json()
+    expect(notes).toHaveLength(member === a ? 3 : 4)
+    for (const schedule of schedules)
+      expect(notes).toContainEqual(
+        expect.objectContaining({
+          schedule,
+          visibility: "private",
+          aiAllowed: false,
+          isSecret: false,
+        })
+      )
+    const copy = notes.find(
+      (n: { id: string; title: string }) =>
+        n.id !== personal && n.title === "План"
+    )
+    expect(copy).toMatchObject({
+      title: "План",
+      isSecret: false,
+      visibility: "private",
+    })
+    copies.push(copy.id)
+  }
+  expect(copies[0]).not.toBe(copies[1])
+  await denied(a, copies[1])
+  await denied(b, copies[0])
+  expect(await accept(c, await issue(a))).toBe(200)
+  expect((await leave(a)).status()).toBe(409)
+  expect((await enable(pairId)).status()).toBe(409)
+  expect(
+    (await (await a.context.request.get(settings)).json()).sharedNotes
+  ).toBe(false)
+  expect((await status(a)).pair?.id).toBe((await status(c)).pair?.id)
+  expect(
+    (await (await a.context.request.get("/api/notes?view=shared")).json()).notes
+  ).toEqual([])
+})
+
+test("ACC-06: настройки, отмена, уведомление после офлайна и сохранение открытого черновика", async ({
+  account: a,
+  otherAccount: b,
+}) => {
+  expect(await accept(b, await issue(a))).toBe(200)
+  await createNote(a)
+  await a.page.goto("/?section=shared")
+  await a.page
+    .getByRole("button", { name: "Редактировать заметку «План»" })
+    .click()
+  await a.page.getByLabel("Название").fill("Личный черновик")
+  await b.page.goto("/settings")
+  await expect(b.page.getByText("Партнёр — E2E User")).toBeVisible()
+  const leave = b.page.getByRole("button", { name: "Выйти из пары" })
+  await leave.click()
+  const confirm = b.page.getByRole("alertdialog")
+  await confirm.getByRole("button", { name: "Отмена" }).click()
+  await expect(confirm).toBeHidden()
+  expect((await status(a)).pair).toBeTruthy()
+  await leave.click()
+  await confirm.getByRole("button", { name: "Выйти из пары" }).click()
+  await expect(b.page.getByText(/Вы вышли из пары/)).toBeVisible()
+  await a.page.evaluate(() => window.dispatchEvent(new Event("focus")))
+  await a.page.getByRole("button", { name: "Сохранить в личную копию" }).click()
+  await expect(a.page.getByRole("dialog")).toHaveCount(0)
+  await expect(
+    a.page.getByRole("button", { name: "Создать ссылку" })
+  ).toBeVisible()
+  await expect(a.page.getByText(/Общее пространство закрыто/)).toBeVisible()
+  await a.page.reload()
+  await expect(
+    a.page.getByRole("button", { name: "Создать ссылку" })
+  ).toBeVisible()
+  await expect(a.page.getByText(/Общее пространство закрыто/)).toHaveCount(0)
+  for (const member of [a, b]) {
+    const { notes } = await (
+      await member.context.request.get("/api/notes?view=mine")
+    ).json()
+    expect(notes).toHaveLength(1)
+    expect(notes[0].title).toBe(member === a ? "Личный черновик" : "План")
+  }
+})
+
+test("ACC-06: сбой до фиксации, квота, пагинация и защита версии личной копии", async ({
+  account: a,
+  otherAccount: b,
+  thirdAccount: c,
+}) => {
+  test.setTimeout(60_000)
+  expect(await accept(b, await issue(a))).toBe(200)
+  const pairId = (await status(a)).pair!.id
+  const id = await createNote(b)
+  const headers = await sessionHeaders(a)
+  const leave = () =>
+    a.context.request.post("/api/pair/leave", { headers, data: { pairId } })
+  const pool = new Pool({ connectionString: flowDatabaseURL(), max: 1 })
+  try {
+    await pool.query(
+      `INSERT INTO note(author_profile_id,operation_key,title,description,is_secret,visibility)
+ SELECT profile.id,gen_random_uuid(),'Запись '||n,'',false,'private' FROM profile CROSS JOIN generate_series(1,1000) n WHERE auth_user_id=$1`,
+      [a.userId]
+    )
+    await pool.query(
+      `ALTER TABLE pair_close_notification ADD CONSTRAINT phase5_simulate_failure CHECK (user_id <> '${b.userId}')`
+    )
+    try {
+      expect((await leave()).status()).toBe(503)
+      expect((await status(a)).pair?.id).toBe(pairId)
+      expect((await a.context.request.get("/api/notes/" + id)).status()).toBe(
+        200
+      )
+      expect(
+        (
+          await pool.query(
+            "select count(*)::int as n from note_copy_origin where source_note_id=$1",
+            [id]
+          )
+        ).rows[0].n
+      ).toBe(0)
+    } finally {
+      await pool.query(
+        "ALTER TABLE pair_close_notification DROP CONSTRAINT phase5_simulate_failure"
+      )
+    }
+    expect((await leave()).status()).toBe(200)
+    const first = await (
+      await a.context.request.get("/api/notes?view=mine")
+    ).json()
+    expect(first.notes).toHaveLength(1000)
+    expect(first.before).toBeTruthy()
+    const second = await (
+      await a.context.request.get("/api/notes?view=mine&before=" + first.before)
+    ).json()
+    expect(second.notes).toHaveLength(1)
+    const all = [...first.notes, ...second.notes]
+    expect(new Set(all.map((n) => n.id)).size).toBe(1001)
+    const copy = all.find((n) => n.title === "План")
+    const patch = async (member: TestAccount) =>
+      member.context.request.patch("/api/notes/" + id, {
+        headers: {
+          ...(await sessionHeaders(member)),
+          "X-Copy-Source-Revision": "0",
+        },
+        data: { title: "Старый текст" },
+      })
+    expect((await patch(c)).status()).toBe(404)
+    expect(
+      (
+        await a.context.request.patch("/api/notes/" + copy.id, {
+          headers,
+          data: { title: "Другая версия" },
+        })
+      ).status()
+    ).toBe(200)
+    expect((await patch(a)).status()).toBe(409)
+    expect(
+      (
+        await a.context.request.delete("/api/notes/" + copy.id, { headers })
+      ).status()
+    ).toBe(204)
+    expect((await patch(a)).status()).toBe(404)
+  } finally {
+    await pool.end()
+  }
+})
+
+test("ACC-06: нажатие устаревшей карточки обновляет активную вкладку", async ({
+  account: a,
+  otherAccount: b,
+}) => {
+  expect(await accept(b, await issue(a))).toBe(200)
+  await createNote(b)
+  await a.page.goto("/?section=shared")
+  const button = a.page.getByRole("button", { name: "Открыть заметку «План»" })
+  await expect(button).toBeVisible()
+  const pairId = (await status(b)).pair!.id
+  expect(
+    (
+      await b.context.request.post("/api/pair/leave", {
+        headers: await sessionHeaders(b),
+        data: { pairId },
+      })
+    ).status()
+  ).toBe(200)
+  await button.click()
+  await a.page.keyboard.press("Escape")
+  await expect(button).toHaveCount(0)
+  await expect(
+    a.page.getByRole("button", { name: "Создать ссылку" })
+  ).toBeVisible()
+})

@@ -31,11 +31,20 @@ export async function GET(request: Request) {
     ) {
       return json({ code: "INVALID_NOTE_VIEW" }, 400, sessionView)
     }
-    const notes = await listNotes(identity.userId, view)
-    if (notes.length > 1000) {
-      return json({ code: "NOTE_LIST_LIMIT_EXCEEDED" }, 409, sessionView)
-    }
-    return json({ notes }, 200, identity.sessionView)
+    const before = new URL(request.url).searchParams.get("before")
+    if (
+      before !== null &&
+      !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(before)
+    )
+      return json({ code: "INVALID_CURSOR" }, 422, sessionView)
+    const notes = await listNotes(identity.userId, view, before ?? undefined)
+    const more = notes.length > 1000
+    if (more) notes.pop()
+    return json(
+      { notes, before: more ? notes.at(-1)?.id : undefined },
+      200,
+      identity.sessionView
+    )
   } catch {
     return json({ code: "SERVICE_UNAVAILABLE" }, 503, sessionView)
   }
@@ -69,7 +78,11 @@ export async function POST(request: Request) {
   }
 
   try {
-    const result = await createNote(identity, input.value)
+    const result = await createNote(
+      identity,
+      input.value,
+      request.headers.get("X-Pair-Id") ?? undefined
+    )
     if (result.status === 401) return json({ code: "AUTH_REQUIRED" }, 401)
     if (result.status === 429) {
       const response = json({ code: result.code }, 429, identity.sessionView)

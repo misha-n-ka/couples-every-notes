@@ -31,10 +31,11 @@ async function loadServer() {
     },
   })
   try {
+    const { leavePair } = await import("../../lib/server/pair.ts")
     const notes = await import("../../lib/server/notes.ts")
     const { db, getVerifiedSession } = await import("../../lib/server/auth.ts")
     const { POST } = await import("../../app/api/assistant/route.ts")
-    return { ...notes, client: db.$client, getVerifiedSession, POST }
+    return { ...notes, leavePair, client: db.$client, getVerifiedSession, POST }
   } finally {
     hooks.deregister()
   }
@@ -44,6 +45,7 @@ async function checkAiAccess() {
   assert.ok(process.env.DATABASE_URL === flowDatabaseURL())
   const {
     client,
+    leavePair,
     getVerifiedSession,
     POST,
     createNote,
@@ -470,6 +472,55 @@ async function checkAiAccess() {
     checkCalls(["Тренировка"])
     assert.equal((await deleteNote(identity(a), training)).status, 204)
     await expectRevoked(a, beforeDelete.body.continuation)
+
+    const pairId = (
+      await client.query("SELECT id FROM pair WHERE owner_profile_id=$1", [a])
+    ).rows[0].id as string
+    await categories(a, 15)
+    await categories(b, 12)
+    await client.query(
+      "UPDATE ai_settings SET request_count=0 WHERE user_id=$1",
+      [a]
+    )
+    const beforeExit = await ask(a)
+    assert.equal(beforeExit.status, 200)
+    calls.length = 0
+    duringIntent = async () => {
+      assert.equal((await leavePair(identity(b), pairId)).status, 200)
+    }
+    const interrupted = await ask(a)
+    duringIntent = undefined
+    assert.equal(interrupted.status, 409)
+    assert.equal(calls.length, 1)
+    calls.length = 0
+    for (const user of [a, b]) {
+      const { settings } = await getAssistantSnapshot(user)
+      assert.equal(settings?.sharedNotes, false)
+      assert.equal(settings?.sharedEvents, false)
+      assert.equal(settings?.privateNotes, user === a)
+    }
+    assert.ok(
+      (
+        await client.query(
+          "SELECT 1 FROM assistant_messages WHERE user_id=$1 AND context_id='archived'",
+          [a]
+        )
+      ).rowCount
+    )
+    assert.equal(
+      (await ask(a, followUp, beforeExit.body.continuation)).status,
+      409
+    )
+    assert.equal(calls.length, 0)
+    await expectNotes(b, [])
+    await expectNotes(a, ["Кино"])
+    await client.query(
+      "INSERT INTO pair (owner_profile_id,partner_profile_id) VALUES ($1,$2)",
+      [a, solo]
+    )
+    await expectRevoked(a, beforeExit.body.continuation)
+    assert.equal((await ask(a)).status, 200)
+    checkCalls(["Кино"])
 
     await client.query(
       "DELETE FROM note WHERE author_profile_id=ANY($1::uuid[])",

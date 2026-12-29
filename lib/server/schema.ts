@@ -212,6 +212,7 @@ export const notes = pgTable(
       .defaultNow()
       .notNull(),
     operationKey: uuid("operation_key").notNull(),
+    revision: integer("revision").default(0).notNull(),
   },
   (table) => [
     unique("note_author_operation_key_unique").on(
@@ -224,5 +225,52 @@ export const notes = pgTable(
           (${table.visibility} = 'shared' AND ${table.pairId} IS NOT NULL AND NOT ${table.isSecret})`
     ),
     index("note_pair_id_idx").on(table.pairId),
+    check("note_revision_nonnegative", sql`${table.revision} >= 0`),
+  ]
+)
+
+export const noteCopyOrigins = pgTable(
+  "note_copy_origin",
+  {
+    sourceNoteId: uuid("source_note_id").notNull(),
+    sourceRevision: integer("source_revision").notNull(),
+    copyNoteId: uuid("copy_note_id")
+      .notNull()
+      .unique()
+      .references(() => notes.id, { onDelete: "cascade" }),
+    copyRevision: integer("copy_revision").notNull(),
+    ownerProfileId: uuid("owner_profile_id")
+      .notNull()
+      .references(() => profiles.id, { onDelete: "cascade" }),
+  },
+  (table) => [
+    unique("note_copy_origin_source_owner_unique").on(
+      table.sourceNoteId,
+      table.ownerProfileId
+    ),
+    check(
+      "note_copy_origin_revisions_nonnegative",
+      sql`${table.sourceRevision} >= 0 AND ${table.copyRevision} >= 0`
+    ),
+  ]
+)
+
+export const pairCloseNotifications = pgTable(
+  "pair_close_notification",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    reservedUntil: timestamp("reserved_until", { withTimezone: true }),
+  },
+  (table) => [
+    index("pair_close_notification_user_id_created_at_idx").on(
+      table.userId,
+      table.createdAt
+    ),
   ]
 )

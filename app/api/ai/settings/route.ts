@@ -13,7 +13,8 @@ import {
   privateHeaders,
   readJsonBody,
 } from "@/lib/server/auth"
-import { aiSettings, session } from "@/lib/server/schema"
+import { lockAccounts } from "@/lib/server/pair"
+import { aiSettings, session, pairMembers, profiles } from "@/lib/server/schema"
 
 export const runtime = "nodejs"
 
@@ -42,6 +43,12 @@ export async function GET(request: Request) {
     if (!identity) return error("AUTH_REQUIRED", 401)
 
     headers.set("X-Session-View", identity.sessionView)
+    const [membership] = await db
+      .select({ id: pairMembers.pairId })
+      .from(pairMembers)
+      .innerJoin(profiles, eq(profiles.id, pairMembers.profileId))
+      .where(eq(profiles.authUserId, identity.userId))
+    headers.set("X-Pair-Id", membership?.id ?? "none")
     const [settings] = await db
       .select(fields)
       .from(aiSettings)
@@ -92,7 +99,19 @@ export async function PATCH(request: Request) {
           )
         )
         .for("key share")
-      if (!active) return
+      if (!active || !(await lockAccounts(tx, [identity.userId]))) return
+      if (category === "sharedNotes" || category === "sharedEvents") {
+        const [membership] = await tx
+          .select({ id: pairMembers.pairId })
+          .from(pairMembers)
+          .innerJoin(profiles, eq(profiles.id, pairMembers.profileId))
+          .where(eq(profiles.authUserId, identity.userId))
+        if (
+          (request.headers.get("X-Pair-Id") ?? "none") !==
+          (membership?.id ?? "none")
+        )
+          return "PAIR_CHANGED" as const
+      }
 
       const change = { [category]: enabled }
       const field = fields[category as AiCategory]
@@ -124,6 +143,7 @@ export async function PATCH(request: Request) {
       await eraseDialogs(tx, [identity.userId])
       return saved
     })
+    if (settings === "PAIR_CHANGED") return error("PAIR_CHANGED", 409, headers)
     if (!settings) return error("AUTH_REQUIRED", 401)
     return Response.json(settings, { headers })
   } catch {
