@@ -26,12 +26,12 @@
     {
       "number": "4",
       "name": "Заметки и события",
-      "status": "in_progress"
+      "status": "complete"
     },
     {
       "number": "5",
       "name": "Выход из пары",
-      "status": "pending"
+      "status": "in_progress"
     },
     {
       "number": "6",
@@ -40,9 +40,9 @@
     }
   ],
   "next": {
-    "command": "$gsd-progress",
-    "label": "Показать прогресс MVP",
-    "reason": "Фаза 4 в работе. Редактор проверен в Chromium. Проверки безопасности и доступности остаются в фазе 6."
+    "command": "$gsd-discuss-phase 5",
+    "label": "Обсудить выход из пары",
+    "reason": "Фаза 4 принята в v0.4.4. Фаза 5 — обсуждение выхода из пары по ACC-06. План реализации ещё не согласован."
   },
-  "updated_at": "2026-12-29T19:08:54Z"
+  "updated_at": "2026-12-29T20:32:26Z"
 }
