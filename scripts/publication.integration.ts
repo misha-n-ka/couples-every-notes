@@ -191,7 +191,7 @@ try {
   }
   assert.ok(
     !(await listNotes(alice.userId, "events")).some(
-      (note) => note.id === secret.note.id
+      ({ note }) => note.id === secret.note.id
     )
   )
   const concurrent = await Promise.all(
@@ -215,7 +215,7 @@ try {
   assert.equal((await deleteNote(alice, privateNote.note.id)).status, 204)
   assert.ok(
     !(await listNotes(alice.userId, "mine")).some(
-      (note) => note.id === privateNote.note.id
+      ({ note }) => note.id === privateNote.note.id
     )
   )
 
@@ -247,7 +247,7 @@ try {
   assert.equal((await deleteNote(bob, sharedId)).status, 204)
   assert.equal(await getNote(alice.userId, sharedId), undefined)
 
-  const remaining = (await listNotes(alice.userId, "mine"))[0]
+  const remaining = (await listNotes(alice.userId, "mine"))[0]?.note
   assert.ok(remaining)
   assert.equal(
     (await deleteNote({ ...alice, sessionId: "revoked-session" }, remaining.id))

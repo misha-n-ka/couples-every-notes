@@ -16,6 +16,7 @@ import {
 import Link from "next/link"
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 
+import { PairNotice } from "../pair-notice"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import {
@@ -95,6 +96,7 @@ export function AssistantScreen({
       <DashboardHeader section="assistant" displayName={displayName} />
       <main className="mx-auto mb-[calc(4.25rem+max(0.5rem,env(safe-area-inset-bottom)))] flex min-h-0 w-full max-w-3xl flex-1 flex-col overflow-y-auto overscroll-contain lg:mb-0">
         <h1 className="sr-only">Ассистент</h1>
+        <PairNotice sessionView={sessionView} />
         <AssistantChat sessionView={sessionView} onSessionInvalid={expire} />
       </main>
     </div>
@@ -197,7 +199,14 @@ function AssistantChat({
   useEffect(() => {
     clearLegacyAssistantDialog()
     void loadHistory()
-    return () => request.current?.abort()
+    const refresh = () => {
+      if (!request.current) void loadHistory()
+    }
+    window.addEventListener("focus", refresh)
+    return () => {
+      window.removeEventListener("focus", refresh)
+      request.current?.abort()
+    }
   }, [loadHistory])
   const last = dialog.at(-1)
   useEffect(() => {

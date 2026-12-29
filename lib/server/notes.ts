@@ -19,9 +19,11 @@ import { alias } from "drizzle-orm/pg-core"
 import type { NotePatch, NoteView, PrivateNoteInput } from "@/lib/private-note"
 import { eraseDialogs } from "@/lib/server/assistant-history"
 import { db } from "./auth"
+import { lockAccounts } from "@/lib/server/pair"
 import {
   aiSettings,
   noteCreationRate,
+  noteCopyOrigins,
   notes,
   pairs,
   profiles,
@@ -29,6 +31,8 @@ import {
 } from "./schema"
 
 const noteFields = {
+  revision: notes.revision,
+  pairId: notes.pairId,
   id: notes.id,
   title: notes.title,
   description: notes.description,
@@ -78,8 +82,12 @@ function readableNotes(
 ) {
   return tx
     .select({
-      ...noteFields,
-      canEdit: sql<boolean>`coalesce(${canEdit}, false)`,
+      note: {
+        ...noteFields,
+        canEdit: sql<boolean>`coalesce(${canEdit}, false)`,
+      },
+      // JavaScript Date would truncate the microseconds used by PostgreSQL ordering.
+      createdAt: sql<string>`to_char(${notes.createdAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
     })
     .from(notes)
     .innerJoin(profiles, eq(notes.authorProfileId, profiles.id))
@@ -97,7 +105,11 @@ async function setNoteAccess(tx: Transaction, userId: string) {
   )
 }
 
-export function listNotes(userId: string, view: NoteView) {
+export function listNotes(
+  userId: string,
+  view: NoteView,
+  before?: { createdAt: string; id: string }
+) {
   const accessRules = access(userId)
   const filter = {
     mine: and(accessRules.mine, eq(notes.isSecret, false)),
@@ -113,7 +125,14 @@ export function listNotes(userId: string, view: NoteView) {
   return db.transaction(async (tx) => {
     await setNoteAccess(tx, userId)
     return readableNotes(tx, accessRules.edit)
-      .where(filter)
+      .where(
+        and(
+          filter,
+          before
+            ? sql`(${notes.createdAt},${notes.id}) < (${before.createdAt}::timestamptz, ${before.id}::uuid)`
+            : undefined
+        )
+      )
       .orderBy(desc(notes.createdAt), desc(notes.id))
       .limit(1001)
   })
@@ -186,10 +205,10 @@ export function getNote(userId: string, id: string) {
   const accessRules = access(userId)
   return db.transaction(async (tx) => {
     await setNoteAccess(tx, userId)
-    const [note] = await readableNotes(tx, accessRules.edit)
+    const [row] = await readableNotes(tx, accessRules.edit)
       .where(and(eq(notes.id, id), accessRules.read))
       .limit(1)
-    return note
+    return row?.note
   })
 }
 
@@ -234,7 +253,11 @@ async function lockPair(tx: Transaction, profileId: string) {
 
 const pairRequired = { status: 409, code: "PAIR_REQUIRED" } as const
 
-export function createNote(identity: Identity, input: PrivateNoteInput) {
+export function createNote(
+  identity: Identity,
+  input: PrivateNoteInput,
+  expectedPairId?: string
+) {
   return db.transaction(async (tx) => {
     if (!(await lockSession(tx, identity))) return { status: 401 } as const
 
@@ -243,7 +266,8 @@ export function createNote(identity: Identity, input: PrivateNoteInput) {
     if (input.visibility === "shared") {
       profile = await getProfile(tx, identity.userId)
       const pair = profile ? await lockPair(tx, profile.id) : undefined
-      if (!pair) return pairRequired
+      if (!pair || (expectedPairId !== undefined && expectedPairId !== pair.id))
+        return pairRequired
       pairId = pair.id
     }
 
@@ -264,8 +288,8 @@ export function createNote(identity: Identity, input: PrivateNoteInput) {
       .for("update")
 
     await setNoteAccess(tx, identity.userId)
-    const [existing] = await tx
-      .select({ ...noteFields, pairId: notes.pairId })
+    const [note] = await tx
+      .select(noteFields)
       .from(notes)
       .where(
         and(
@@ -273,10 +297,9 @@ export function createNote(identity: Identity, input: PrivateNoteInput) {
           eq(notes.operationKey, input.operationKey)
         )
       )
-    if (existing) {
-      const { pairId: earlierPairId, ...note } = existing
+    if (note) {
       if (
-        earlierPairId !== pairId ||
+        note.pairId !== pairId ||
         note.title !== input.title ||
         note.description !== input.description ||
         note.link !== input.link ||
@@ -343,7 +366,12 @@ export function createNote(identity: Identity, input: PrivateNoteInput) {
   })
 }
 
-export function updateNote(identity: Identity, id: string, input: NotePatch) {
+export function updateNote(
+  identity: Identity,
+  id: string,
+  input: NotePatch,
+  sourceRevision?: number
+) {
   return db.transaction(async (tx) => {
     if (!(await lockSession(tx, identity))) return { status: 401 } as const
     const profile = await getProfile(tx, identity.userId)
@@ -351,13 +379,32 @@ export function updateNote(identity: Identity, id: string, input: NotePatch) {
 
     const pair = await lockPair(tx, profile.id)
     await setNoteAccess(tx, identity.userId)
+    let targetId = id
+    let expectedRevision: number | undefined
+    if (sourceRevision !== undefined) {
+      // Связь с исходником читается под RLS только владельцем копии.
+      const [copy] = await tx
+        .select()
+        .from(noteCopyOrigins)
+        .where(
+          and(
+            eq(noteCopyOrigins.sourceNoteId, id),
+            eq(noteCopyOrigins.ownerProfileId, profile.id)
+          )
+        )
+      if (!copy) return { status: 404 } as const
+      if (copy.sourceRevision !== sourceRevision)
+        return { status: 409, code: "COPY_CHANGED" } as const
+      targetId = copy.copyNoteId
+      expectedRevision = copy.copyRevision
+    }
     const [existing] = await tx
       .select({
         ...noteFields,
         authorProfileId: notes.authorProfileId,
       })
       .from(notes)
-      .where(and(eq(notes.id, id), mutationAccess(profile.id, pair)))
+      .where(and(eq(notes.id, targetId), mutationAccess(profile.id, pair)))
       .for("update")
     if (!existing) return { status: 404 } as const
     if (
@@ -366,6 +413,13 @@ export function updateNote(identity: Identity, id: string, input: NotePatch) {
     )
       return { status: 403 } as const
 
+    if (
+      expectedRevision !== undefined &&
+      (existing.visibility !== "private" ||
+        existing.authorProfileId !== profile.id ||
+        existing.revision !== expectedRevision)
+    )
+      return { status: 409, code: "COPY_CHANGED" } as const
     const isSecret = input.isSecret ?? existing.isSecret
     const visibility = input.visibility ?? existing.visibility
     // Режим доступа фиксирован при создании: личная заметка не становится общей
@@ -380,8 +434,16 @@ export function updateNote(identity: Identity, id: string, input: NotePatch) {
     const { title, description, link, schedule, aiAllowed } = input
     const [note] = await tx
       .update(notes)
-      .set({ title, description, link, schedule, isSecret, aiAllowed })
-      .where(eq(notes.id, id))
+      .set({
+        title,
+        description,
+        link,
+        schedule,
+        isSecret,
+        aiAllowed,
+        revision: sql`${notes.revision} + 1`,
+      })
+      .where(eq(notes.id, targetId))
       .returning(noteFields)
     if (!note) throw new Error("NOTE_WRITE_UNCONFIRMED")
     if (
@@ -401,6 +463,8 @@ export function updateNote(identity: Identity, id: string, input: NotePatch) {
           .from(profiles)
           .where(inArray(profiles.id, readers))
       ).map((row) => row.id)
+      if (!(await lockAccounts(tx, owners)))
+        throw new Error("ACCOUNT_UNAVAILABLE")
       await tx
         .update(aiSettings)
         .set({ accessRevision: sql`${aiSettings.accessRevision} + 1` })

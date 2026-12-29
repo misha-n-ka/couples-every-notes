@@ -1248,3 +1248,25 @@ test("rejects raw messages, arbitrary roles and oversized continuations", async 
   }
   assert.equal(fetch.mock.callCount(), 0)
 })
+
+test("leaving a pair preserves the transcript but never signs archived turns", async () => {
+  state.notes = []
+  for (let i = 0; i < 32; i++)
+    await POST(request(JSON.stringify({ question: "old conversation" })))
+  const rows = state.history.get(identity.userId)!
+  for (const row of rows)
+    Object.assign(row as object, { contextId: "archived" })
+  state.version++
+  const response = await GET(historyRequest())
+  assert.equal(response.status, 200)
+  const { dialog, before } = await response.json()
+  assert.equal(dialog.length, 30)
+  const older = await (
+    await GET(historyRequest("GET", "?before=" + before))
+  ).json()
+  assert.equal(older.dialog.length, 2)
+  assert.equal(older.dialog[1].result.continuation, undefined)
+  assert.equal(dialog[0].question, "old conversation")
+  assert.equal(dialog.at(-1).contextReset, true)
+  assert.equal(dialog[0].result.continuation, undefined)
+})

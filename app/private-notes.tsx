@@ -25,6 +25,7 @@ import { cn } from "cn"
 import { useSearchParams } from "next/navigation"
 
 import { Badge } from "@/components/ui/badge"
+import { PairNotice } from "./pair-notice"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -325,6 +326,9 @@ function NoteWarningActions({ children }: { children: ReactNode }) {
 function AddNoteDialog({
   note,
   createShared,
+  pairClosed,
+  originalPairId,
+  onPairCheck,
   canShare,
   defaultSecret,
   scheduleEnabled,
@@ -338,6 +342,9 @@ function AddNoteDialog({
 }: {
   note: PrivateNote | null
   createShared: boolean
+  pairClosed: boolean
+  originalPairId?: string
+  onPairCheck: () => void
   canShare: boolean
   defaultSecret: boolean
   scheduleEnabled: boolean
@@ -386,22 +393,27 @@ function AddNoteDialog({
   const errorToast = useRef<HTMLDivElement>(null)
   const focusField = useRef<NoteField | undefined>(undefined)
   const operation = useRef<{ signature: string; key: string }>(null)
-  const visibility = sharedSel ? "shared" : "private"
+  const recovering = pairClosed && note?.visibility === "shared"
+  const visibility = sharedSel && !recovering ? "shared" : "private"
   const showSchedule = scheduleEnabled || Boolean(note?.schedule)
   const failureMessage =
-    failure?.code === "INVALID_SCHEDULE"
-      ? "Проверьте даты, время начала и окончания и часовой пояс."
-      : failure?.code === "PAIR_REQUIRED"
-        ? "Общее пространство сейчас недоступно."
-        : failure?.code === "NOTE_RATE_LIMITED"
-          ? "Слишком много заметок за минуту. Попробуйте через минуту."
-          : failure?.code === "NOTE_LIMIT_REACHED"
-            ? "Достигнут предел в 500 созданных заметок."
-            : failure?.code === "AUTH_UNAVAILABLE"
-              ? "Перезагрузите страницу, чтобы продолжить."
-              : failure?.code === "SAVE_SESSION_UNCONFIRMED"
-                ? "Перезагрузите страницу и проверьте, сохранилась ли заметка."
-                : "Попробуйте сохранить ещё раз."
+    failure?.code === "COPY_CHANGED"
+      ? "Копия или исходная запись уже изменена. Ваш текст остался в форме, его можно скопировать."
+      : failure?.code === "NOTE_NOT_FOUND"
+        ? "Запись недоступна. Ваш текст остался в форме, его можно скопировать."
+        : failure?.code === "INVALID_SCHEDULE"
+          ? "Проверьте даты, время начала и окончания и часовой пояс."
+          : failure?.code === "PAIR_REQUIRED"
+            ? "Общее пространство сейчас недоступно."
+            : failure?.code === "NOTE_RATE_LIMITED"
+              ? "Слишком много заметок за минуту. Попробуйте через минуту."
+              : failure?.code === "NOTE_LIMIT_REACHED"
+                ? "Достигнут предел в 500 созданных заметок."
+                : failure?.code === "AUTH_UNAVAILABLE"
+                  ? "Перезагрузите страницу, чтобы продолжить."
+                  : failure?.code === "SAVE_SESSION_UNCONFIRMED"
+                    ? "Перезагрузите страницу и проверьте, сохранилась ли заметка."
+                    : "Попробуйте сохранить ещё раз."
   const failureTitle =
     failure?.code === "AUTH_UNAVAILABLE" ||
     failure?.code === "SAVE_SESSION_UNCONFIRMED"
@@ -471,6 +483,10 @@ function AddNoteDialog({
 
   async function save() {
     if (pending.current || confirmDelete) return
+    if (!note && sharedSel && pairClosed) {
+      setFailure({ code: "PAIR_REQUIRED" })
+      return
+    }
     const { fields, text } = validateNoteText(values)
     showErrors(fields)
     setFailure(undefined)
@@ -514,6 +530,12 @@ function AddNoteDialog({
           headers: {
             "Content-Type": "application/json",
             "X-Session-View": session.view,
+            ...(recovering
+              ? { "X-Copy-Source-Revision": String(note.revision) }
+              : {}),
+            ...(!note && sharedSel && originalPairId
+              ? { "X-Pair-Id": originalPairId }
+              : {}),
           },
           body: JSON.stringify({
             ...noteInput,
@@ -552,6 +574,13 @@ function AddNoteDialog({
       ) {
         if (await confirmSave()) onSaved(payload.note)
         else setFailure({ code: "SAVE_SESSION_UNCONFIRMED" })
+      } else if (
+        (response.status === 404 || response.status === 409) &&
+        sharedSel &&
+        !recovering
+      ) {
+        onPairCheck()
+        setFailure({ code: payload.code ?? "PAIR_REQUIRED" })
       } else if (payload.fields) {
         showErrors(payload.fields)
       } else {
@@ -652,9 +681,15 @@ function AddNoteDialog({
             event.preventDefault()
             void save()
           }}
-          className="flex min-h-0 flex-1 flex-col gap-4"
+          className="flex min-h-0 min-w-0 flex-1 flex-col gap-4"
         >
-          <div className="-m-1 grid min-h-0 gap-4 overflow-y-auto p-1">
+          <div className="-m-1 grid min-h-0 min-w-0 grid-cols-1 gap-4 overflow-y-auto p-1">
+            {recovering && (
+              <p role="status">
+                Общее пространство закрыто. Изменения можно сохранить в вашу
+                личную копию.
+              </p>
+            )}
             {Object.values(errors).some(Boolean) && (
               <p role="alert" className="text-destructive">
                 Проверьте поля с ошибками
@@ -694,7 +729,7 @@ function AddNoteDialog({
               )
             })}
             <Field className="gap-2">
-              {!note && canShare && (
+              {!note && (canShare || (sharedSel && pairClosed)) && (
                 <>
                   <FieldLabel>Доступ</FieldLabel>
                   <div
@@ -716,7 +751,9 @@ function AddNoteDialog({
                       variant={sharedSel ? "secondary" : "ghost"}
                       disabled={busy}
                       aria-pressed={sharedSel}
+                      aria-disabled={pairClosed}
                       onClick={() => {
+                        if (pairClosed) return
                         setSharedSel(true)
                         setSecret(false)
                       }}
@@ -749,6 +786,7 @@ function AddNoteDialog({
               <label className="flex min-h-11 items-center justify-between gap-3 text-sm">
                 Разрешить ассистенту
                 <Switch
+                  className="after:right-0"
                   aria-label="Разрешить ассистенту"
                   aria-describedby="note-ai-hint"
                   checked={!isSecret && aiAllowed}
@@ -759,7 +797,7 @@ function AddNoteDialog({
               <p id="note-ai-hint" className="text-sm text-muted-foreground">
                 {isSecret
                   ? "Секретные записи недоступны ассистенту."
-                  : sharedSel
+                  : visibility === "shared"
                     ? "Действует для обоих участников. Категорию каждый включает в своих настройках."
                     : "Ассистент сможет использовать запись, если вы включите её категорию в настройках."}
               </p>
@@ -767,7 +805,7 @@ function AddNoteDialog({
                 !note.isSecret &&
                 (isSecret || !aiAllowed) && (
                   <p role="status" className="text-sm text-destructive">
-                    {sharedSel
+                    {visibility === "shared"
                       ? "После сохранения история диалога с ассистентом удалится у обоих участников."
                       : "После сохранения ваша история диалога с ассистентом удалится."}
                   </p>
@@ -790,7 +828,7 @@ function AddNoteDialog({
             >
               Отмена
             </Button>
-            {note && (
+            {note && !recovering && (
               <Button
                 type="button"
                 variant="destructive"
@@ -807,7 +845,9 @@ function AddNoteDialog({
             <Button type="submit" disabled={busy} focusableWhenDisabled>
               {busy && !confirmDelete
                 ? "Сохраняем заметку…"
-                : "Сохранить заметку"}
+                : recovering
+                  ? "Сохранить в личную копию"
+                  : "Сохранить заметку"}
             </Button>
           </DialogFooter>
         </form>
@@ -918,7 +958,7 @@ type ReadSession = {
 }
 
 type ReadResult<T> =
-  { state: "ready"; value: T } | { state: "missing" | "failed" | "limit" }
+  { state: "ready"; value: T } | { state: "missing" | "failed" }
 
 function useNoteRead<T>(
   path: string | null,
@@ -965,17 +1005,33 @@ function useNoteRead<T>(
           setResult({ state: "missing" })
           return
         }
-        if (response.status === 409 && receivedView === view) {
-          const payload: { code?: string } = await response.json()
-          if (!isCurrent()) return
-          if (payload.code === "NOTE_LIST_LIMIT_EXCEEDED") {
-            setResult({ state: "limit" })
-            return
-          }
-        }
         if (!response.ok || receivedView !== view)
           throw new Error("NOTES_UNAVAILABLE")
         const value: T = await response.json()
+        if (url.startsWith("/api/notes?")) {
+          const list = value as { notes: PrivateNote[]; before?: string }
+          let before = list.before
+          while (before && isCurrent()) {
+            const next = await fetch(
+              url + "&before=" + encodeURIComponent(before),
+              { cache: "no-store", signal: controller.signal }
+            )
+            if (!isCurrent()) return
+            if (
+              next.status === 401 ||
+              next.headers.get("X-Session-View") !== view
+            ) {
+              onMismatch()
+              return
+            }
+            if (!next.ok) throw new Error("NOTES_UNAVAILABLE")
+            const page: { notes: PrivateNote[]; before?: string } =
+              await next.json()
+            if (page.before === before) throw new Error("INVALID_CURSOR")
+            list.notes.push(...page.notes)
+            before = page.before
+          }
+        }
         if (isCurrent()) setResult({ state: "ready", value })
       } catch {
         if (isCurrent()) setResult({ state: "failed" })
@@ -1165,11 +1221,7 @@ function NotesView({
         />
       )}
       {!notes ? (
-        result?.state === "limit" ? (
-          <p role="alert">
-            Список содержит больше 1000 заметок и не может быть показан целиком.
-          </p>
-        ) : !result && !retrying ? (
+        !result && !retrying ? (
           <Loading />
         ) : (
           <Unavailable retrying={retrying} onRetry={onRetry} />
@@ -1332,6 +1384,7 @@ function PrivateNotes({
   const [draft, setDraft] = useState<{
     note: PrivateNote | null
     schedule: boolean
+    pairId?: string
   } | null>(null)
   const [selected, setSelected] = useState<string | null>(null)
   const [detailRevision, setDetailRevision] = useState(0)
@@ -1350,7 +1403,7 @@ function PrivateNotes({
   const notes = useNoteRead<{ notes: PrivateNote[] }>(
     `/api/notes?view=${section}`,
     session,
-    version
+    version + pairRevision
   )
   const pair = useNoteRead<PairStatus>(
     "/api/pair",
@@ -1384,6 +1437,7 @@ function PrivateNotes({
 
   useEffect(() => {
     function resetSelection() {
+      setPairRevision((v) => v + 1)
       setSelected(null)
       setFocusNoteId(null)
     }
@@ -1392,9 +1446,14 @@ function PrivateNotes({
   }, [])
 
   function openDraft(trigger: HTMLElement) {
+    setPairRevision((v) => v + 1)
     addTrigger.current = trigger
     setSaved(undefined)
-    setDraft({ note: null, schedule: section === "events" })
+    setDraft({
+      note: null,
+      schedule: section === "events",
+      pairId: pairStatus?.pair?.id,
+    })
   }
 
   function openEdit(
@@ -1402,13 +1461,15 @@ function PrivateNotes({
     schedule: boolean,
     trigger: HTMLElement | null
   ) {
+    if (note.visibility === "shared") setPairRevision((v) => v + 1)
     addTrigger.current = trigger
     setSaved(undefined)
     setSelected(null)
-    setDraft({ note, schedule })
+    setDraft({ note, schedule, pairId: note.pairId ?? undefined })
   }
 
   function changeSection(next: Section) {
+    setPairRevision((v) => v + 1)
     if (next !== section) {
       const url = new URL(window.location.href)
       if (next === "home") url.searchParams.delete("section")
@@ -1430,6 +1491,9 @@ function PrivateNotes({
             onSectionChange={changeSection}
           />
           <main className="mx-auto grid max-w-6xl grid-cols-1 gap-6 px-4 pt-6 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:px-8 sm:pt-10 lg:pb-12">
+            {!draft && !paused && (
+              <PairNotice sessionView={session.view} revision={pairRevision} />
+            )}
             {saved && (
               <div className="notes-notification fixed inset-x-4 z-40 mx-auto flex max-w-sm items-center justify-between gap-2 rounded-2xl border bg-card p-2 shadow-card lg:right-4 lg:bottom-4 lg:left-auto">
                 <span
@@ -1466,7 +1530,10 @@ function PrivateNotes({
               selected={paused ? null : selected}
               onSelect={(id) => {
                 setSelected(id)
-                if (id) setDetailRevision((value) => value + 1)
+                if (id) {
+                  setDetailRevision((value) => value + 1)
+                  setPairRevision((v) => v + 1)
+                }
               }}
               focusNoteId={blocking ? null : focusNoteId}
               onNoteFocused={clearFocusNote}
@@ -1484,7 +1551,17 @@ function PrivateNotes({
         <AddNoteDialog
           note={draft.note}
           createShared={section === "shared"}
-          canShare={!!pairStatus?.pair}
+          pairClosed={
+            !!draft.pairId &&
+            !!pairStatus &&
+            draft.pairId !== pairStatus.pair?.id
+          }
+          originalPairId={draft.pairId}
+          onPairCheck={() => {
+            setPairRevision((v) => v + 1)
+            onRetry()
+          }}
+          canShare={!!pairStatus?.pair && draft.pairId === pairStatus.pair.id}
           defaultSecret={section === "secret"}
           scheduleEnabled={draft.schedule}
           session={session}
@@ -1709,10 +1786,15 @@ export function NotesApplication({
       if (activeView.current) setPagePaused(true)
       void checkSession("restart")
     }
+    const focus = () => {
+      if (activeView.current) void checkSession()
+    }
+    window.addEventListener("focus", focus)
     channel?.addEventListener("message", onMessage)
     window.addEventListener("pageshow", restore)
     window.addEventListener("pagehide", pause)
     return () => {
+      window.removeEventListener("focus", focus)
       channel?.close()
       window.removeEventListener("pageshow", restore)
       window.removeEventListener("pagehide", pause)

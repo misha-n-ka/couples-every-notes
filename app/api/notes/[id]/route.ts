@@ -62,7 +62,19 @@ export async function PATCH(
       )
     }
 
-    const result = await updateNote(identity, id, input.value)
+    const revision = request.headers.get("X-Copy-Source-Revision")
+    if (
+      revision !== null &&
+      (!/^(0|[1-9]\d{0,9})$/.test(revision) || Number(revision) > 2147483647)
+    )
+      return error("INVALID_INPUT", 422)
+    const result = await updateNote(
+      identity,
+      id,
+      input.value,
+      revision === null ? undefined : Number(revision)
+    )
+    if (result.status === 409) return error(result.code, 409)
     if (result.status === 401) return error("AUTH_REQUIRED", 401)
     if (result.status === 403) return error("NOTE_EDIT_FORBIDDEN", 403)
     if (result.status === 404) return error("NOTE_NOT_FOUND", 404)

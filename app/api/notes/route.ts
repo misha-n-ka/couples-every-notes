@@ -1,4 +1,4 @@
-import { validateNoteInput } from "@/lib/private-note"
+import { parseDate, validateNoteInput } from "@/lib/private-note"
 import {
   authOrigin,
   getVerifiedSession,
@@ -21,7 +21,8 @@ export async function GET(request: Request) {
     const { identity } = await getVerifiedSession(request.headers)
     if (!identity) return json({ code: "AUTH_REQUIRED" }, 401)
     sessionView = identity.sessionView
-    const view = new URL(request.url).searchParams.get("view") ?? "mine"
+    const { searchParams } = new URL(request.url)
+    const view = searchParams.get("view") ?? "mine"
     if (
       view !== "home" &&
       view !== "mine" &&
@@ -31,11 +32,32 @@ export async function GET(request: Request) {
     ) {
       return json({ code: "INVALID_NOTE_VIEW" }, 400, sessionView)
     }
-    const notes = await listNotes(identity.userId, view)
-    if (notes.length > 1000) {
-      return json({ code: "NOTE_LIST_LIMIT_EXCEEDED" }, 409, sessionView)
+    const before = searchParams.get("before")
+    let cursor: { createdAt: string; id: string } | undefined
+    if (before !== null) {
+      const [createdAt, id, extra] = before.split("_")
+      if (
+        extra !== undefined ||
+        !parseDate(createdAt.slice(0, 10)) ||
+        !/^T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d\.\d{6}Z$/.test(
+          createdAt.slice(10)
+        ) ||
+        !id ||
+        !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)
+      )
+        return json({ code: "INVALID_CURSOR" }, 422, sessionView)
+      cursor = { createdAt, id }
     }
-    return json({ notes }, 200, identity.sessionView)
+    const rows = await listNotes(identity.userId, view, cursor)
+    const more = rows.length > 1000
+    if (more) rows.pop()
+    const last = more ? rows.at(-1) : undefined
+    const notes = rows.map(({ note }) => note)
+    return json(
+      { notes, before: last ? `${last.createdAt}_${last.note.id}` : undefined },
+      200,
+      identity.sessionView
+    )
   } catch {
     return json({ code: "SERVICE_UNAVAILABLE" }, 503, sessionView)
   }
@@ -69,7 +91,11 @@ export async function POST(request: Request) {
   }
 
   try {
-    const result = await createNote(identity, input.value)
+    const result = await createNote(
+      identity,
+      input.value,
+      request.headers.get("X-Pair-Id") ?? undefined
+    )
     if (result.status === 401) return json({ code: "AUTH_REQUIRED" }, 401)
     if (result.status === 429) {
       const response = json({ code: result.code }, 429, identity.sessionView)

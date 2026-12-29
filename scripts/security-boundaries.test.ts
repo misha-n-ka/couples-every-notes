@@ -241,6 +241,7 @@ const routeHooks = registerHooks({
         shortCircuit: true,
         source: `
         const state = globalThis.securityBoundaryTest
+        export const leavePair = async () => { state.calls.push('leave'); throw Error('synthetic-secret-database-error') }
         export const getPairStatus = async () => { state.calls.push('pair'); throw Error('synthetic-secret-database-error') }
         export const createPairInvitation = async () => { state.calls.push('invite'); throw Error('synthetic-secret-database-error') }
         export const previewPairInvitation = async () => { state.calls.push('preview'); return {status: 404,code: 'INVITE_UNAVAILABLE'} }
@@ -417,13 +418,18 @@ test("backend errors do not expose database details", async () => {
   }
 })
 
-test("invitation actions reject stale consent, anonymous requests and legacy email input", async () => {
-  for (const action of ["invite", "preview", "accept"]) {
+test("pair actions reject stale consent, anonymous requests and legacy email input", async () => {
+  for (const action of ["invite", "preview", "accept", "leave"]) {
     const send = (body: unknown, headers: Record<string, string> = {}) =>
       pairAction.POST(request("/api/pair/" + action, "POST", body, headers), {
         params: Promise.resolve({ action }),
       })
-    const data = action === "invite" ? {} : { token: "a".repeat(64) }
+    const data =
+      action === "invite"
+        ? {}
+        : action === "leave"
+          ? { pairId: "12345678-1234-4234-8234-123456789abc" }
+          : { token: "a".repeat(64) }
     state.identity = identity
     assert.equal(
       (await send(data, { origin: "https://elsewhere.invalid" })).status,

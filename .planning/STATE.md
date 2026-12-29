@@ -4,18 +4,17 @@ milestone: v1.0
 milestone_name: MVP
 current_phase: "05"
 current_phase_name: Выход из пары
-status: discussing
-stopped_at: Фаза 4 принята в v0.4.4. Фаза 5 — обсуждение выхода из пары по ACC-06. План реализации ещё не согласован.
-last_updated: "2026-12-29T20:32:26Z"
+status: phase_complete
+stopped_at: Фаза 5 принята локально. Независимое ревью в GitHub предстоит. Фаза 6 не начата.
+last_updated: "2026-12-29T21:34:43Z"
 last_activity: 2026-12-30
-last_activity_desc: Фаза 4 принята в v0.4.4. Фаза 5 — обсуждение выхода из пары по ACC-06. План реализации ещё не согласован.
-state_head: c1c94c2183f2fa5eb14ace7a4c56d41dc9edc191
+last_activity_desc: Фаза 5 принята локально. Независимое ревью в GitHub предстоит. Фаза 6 не начата.
 progress:
   total_phases: 7
-  completed_phases: 5
-  total_plans: 14
-  completed_plans: 14
-  percent: 71
+  completed_phases: 6
+  total_plans: 18
+  completed_plans: 18
+  percent: 86
 ---
 
 # Project State
@@ -25,15 +24,15 @@ progress:
 See: [PROJECT.md](PROJECT.md)
 
 **Core value:** Желания и совместные планы пары в одном месте с приватностью личных идей.
-**Current focus:** [Фаза 5 — выход из пары](ROADMAP.md#phase-5-выход-из-пары). [Фаза 4 принята](phases/04-zametki-i-sobytiya/04-UAT.md).
+**Current focus:** [Фаза 5 принята](phases/05-vyhod-iz-pary/05-UAT.md). Следующая — [фаза 6](ROADMAP.md#phase-6-безопасность-и-приёмка).
 
 ## Current Position
 
 Phase: 05 of 7 (Выход из пары)
-Plan: Обсуждение ACC-06
-Status: Discussing
-Last activity: 2026-12-30 — завершена фаза 4, начато обсуждение фазы 5.
-Progress: [███████░░░] 71% (5 из 7 фаз)
+Plan: 4 из 4 по ACC-06
+Status: Complete
+Last activity: 2026-12-30 — владелец подтвердил выход из пары. Фаза 5 закрыта.
+Progress: [█████████░] 86% (6 из 7 фаз)
 
 ## Последние подтверждённые результаты
 
@@ -71,5 +70,5 @@ Progress: [███████░░░] 71% (5 из 7 фаз)
 ## Session Continuity
 
 Last session: 2026-12-30
-Stopped at: Фаза 4 принята в v0.4.4. Фаза 5 — обсуждение выхода из пары по ACC-06. План реализации ещё не согласован.
+Stopped at: Фаза 5 принята локально. Независимое ревью в GitHub предстоит. Фаза 6 не начата.
 Resume file: .planning/ROADMAP.md

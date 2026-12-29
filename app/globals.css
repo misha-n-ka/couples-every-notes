@@ -358,3 +358,19 @@ html:has([data-slot="notes-refresh"][open]) {
   opacity: 0.56;
   transform: rotate(24deg);
 }
+
+.calendar-event button[data-day]::after {
+  content: "";
+  position: absolute;
+  top: calc(50% + 0.6em);
+  left: 50%;
+  translate: -50% 0;
+  width: 2ch;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--action-primary);
+}
+
+.calendar-event button[data-selected-single="true"]::after {
+  background: currentColor;
+}

@@ -29,6 +29,7 @@ export function AiSettings({ sessionView }: { sessionView: string }) {
   const [status, setStatus] = useState<
     "loading" | "ready" | "saving" | "failed" | "expired"
   >("loading")
+  const pairId = useRef("none")
   const request = useRef<AbortController | null>(null)
 
   const sync = useCallback(
@@ -42,6 +43,7 @@ export function AiSettings({ sessionView }: { sessionView: string }) {
           ? {
               "Content-Type": "application/json",
               "X-Session-View": sessionView,
+              "X-Pair-Id": pairId.current,
             }
           : undefined,
         body: JSON.stringify(change),
@@ -64,6 +66,8 @@ export function AiSettings({ sessionView }: { sessionView: string }) {
           if (controller.signal.aborted) return
           if (!aiCategories.every((key) => typeof result[key] === "boolean"))
             throw new Error("INVALID_AI_SETTINGS")
+          if (!change)
+            pairId.current = response.headers.get("X-Pair-Id") ?? "none"
           setSettings(result)
           setStatus("ready")
         })
@@ -96,11 +100,13 @@ export function AiSettings({ sessionView }: { sessionView: string }) {
         ? null
         : new BroadcastChannel(sessionChannel)
     channel?.addEventListener("message", recheck)
+    window.addEventListener("focus", recheck)
     window.addEventListener("pagehide", hide)
     window.addEventListener("pageshow", restore)
     return () => {
       request.current?.abort()
       channel?.close()
+      window.removeEventListener("focus", recheck)
       window.removeEventListener("pagehide", hide)
       window.removeEventListener("pageshow", restore)
     }
