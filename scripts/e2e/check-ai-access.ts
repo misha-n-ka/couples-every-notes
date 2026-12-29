@@ -129,7 +129,7 @@ async function checkAiAccess() {
         : { answer: "", sources: [] }
       : input.question === overlap
         ? { intent: "overlap", start: event.date, end: event.date }
-        : { intent: "ideas" }
+        : { intent: "ideas", start: null, end: null }
     return Response.json({
       choices: [{ message: { content: JSON.stringify(result) } }],
     })
@@ -158,7 +158,17 @@ async function checkAiAccess() {
       assert.equal(typeof system.content, "string")
       for (const marker of markers) assert.ok(!system.content.includes(marker))
       const input: Payload = JSON.parse(user.content)
+      const format = payload.response_format
+      assert.equal(
+        format.json_schema.name,
+        input.notes ? "assistant_recommendation" : "assistant_intent"
+      )
+      assert.equal(format.json_schema.strict, true)
       assert.deepEqual(payload, {
+        response_format: {
+          type: "json_schema",
+          json_schema: format.json_schema,
+        },
         model: "synthetic",
         max_completion_tokens: 800,
         messages: [
