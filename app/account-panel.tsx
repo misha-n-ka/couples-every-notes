@@ -55,14 +55,19 @@ type SignInProps =
 
 export function YandexSignIn({ sessionView, invitationToken }: SignInProps) {
   const [busy, setBusy] = useState(false)
-  const [failed, setFailed] = useState(false)
+  const [failure, setFailure] = useState("")
   const pending = useRef(false)
 
   async function signIn() {
     if (pending.current) return
     pending.current = true
     setBusy(true)
-    setFailed(false)
+    setFailure("")
+    function fail(message: string) {
+      pending.current = false
+      setBusy(false)
+      setFailure(message)
+    }
     try {
       const response = await fetch(
         sessionView ? "/api/auth/link-social" : "/api/auth/sign-in/social",
@@ -76,6 +81,12 @@ export function YandexSignIn({ sessionView, invitationToken }: SignInProps) {
           cache: "no-store",
         }
       )
+      if (response.status === 429) {
+        fail(
+          "Слишком много попыток входа. Подождите немного и попробуйте снова."
+        )
+        return
+      }
       if (!response.ok) throw new Error("OAUTH_UNAVAILABLE")
       const result: { url?: unknown } = await response.json()
       if (typeof result.url !== "string") throw new Error("OAUTH_UNAVAILABLE")
@@ -98,9 +109,7 @@ export function YandexSignIn({ sessionView, invitationToken }: SignInProps) {
       notifySessionChange()
       window.location.assign(destination.href)
     } catch {
-      pending.current = false
-      setBusy(false)
-      setFailed(true)
+      fail("Не удалось открыть вход через Яндекс. Попробуйте ещё раз.")
     }
   }
 
@@ -123,9 +132,9 @@ export function YandexSignIn({ sessionView, invitationToken }: SignInProps) {
             ? "Привязать Яндекс ID"
             : "Войти через Яндекс"}
       </Button>
-      {failed && (
+      {failure && (
         <p role="alert" className="text-destructive">
-          Не удалось открыть вход через Яндекс. Попробуйте ещё раз.
+          {failure}
         </p>
       )}
     </div>
@@ -158,7 +167,7 @@ export function AccountPanel({ initialMessage }: { initialMessage?: string }) {
             Ваши планы <br />
             <em className="text-primary">на двоих</em>
           </h1>
-          <p className="mt-5 text-base leading-relaxed sm:text-lg text-muted-foreground">
+          <p className="mt-5 text-base leading-relaxed text-muted-foreground sm:text-lg">
             Сохраняйте личные идеи, делитесь желаниями и планируйте события
             вместе.
           </p>

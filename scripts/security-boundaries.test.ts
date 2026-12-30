@@ -445,3 +445,36 @@ test("pair actions reject stale consent, anonymous requests and legacy email inp
   }
   assert.deepEqual(state.calls, [])
 })
+
+test("Better Auth limits sign-in per client and restores it after the window", async (t) => {
+  let now = Date.now()
+  t.mock.method(Date, "now", () => now)
+  const ctx = await auth.$context
+  t.mock.method(
+    ctx.internalAdapter,
+    "createVerificationValue",
+    async (value: unknown) => value
+  )
+  const start = async (ip: string) =>
+    auth.handler(
+      new Request(origin + "/api/auth/sign-in/social", {
+        method: "POST",
+        headers: {
+          origin,
+          "content-type": "application/json",
+          "x-couples-auth-client-ip": ip,
+        },
+        body: JSON.stringify({
+          provider: "yandex",
+          disableRedirect: true,
+          callbackURL: origin + "/",
+        }),
+      })
+    )
+  for (let i = 0; i < 3; i++)
+    assert.equal((await start("192.0.2.21")).status, 200)
+  assert.equal((await start("192.0.2.21")).status, 429)
+  assert.equal((await start("192.0.2.22")).status, 200)
+  now += 11_000
+  assert.equal((await start("192.0.2.21")).status, 200)
+})

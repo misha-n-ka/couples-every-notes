@@ -2,6 +2,8 @@ import assert from "node:assert/strict"
 import { createHmac, randomUUID } from "node:crypto"
 // @ts-expect-error registerHooks was added after @types/node 20.
 import { registerHooks } from "node:module"
+import { mock } from "node:test"
+import { PgDialect } from "drizzle-orm/pg-core"
 import { getCookies } from "better-auth/cookies"
 
 import type {
@@ -33,9 +35,20 @@ async function loadServer() {
   try {
     const { leavePair } = await import("../../lib/server/pair.ts")
     const notes = await import("../../lib/server/notes.ts")
-    const { db, getVerifiedSession } = await import("../../lib/server/auth.ts")
+    const { GET: callback } =
+      await import("../../app/api/auth/[...path]/route.ts")
+    const { auth, db, getVerifiedSession } =
+      await import("../../lib/server/auth.ts")
     const { POST } = await import("../../app/api/assistant/route.ts")
-    return { ...notes, leavePair, client: db.$client, getVerifiedSession, POST }
+    return {
+      ...notes,
+      leavePair,
+      auth,
+      callback,
+      client: db.$client,
+      getVerifiedSession,
+      POST,
+    }
   } finally {
     hooks.deregister()
   }
@@ -45,6 +58,8 @@ async function checkAiAccess() {
   assert.ok(process.env.DATABASE_URL === flowDatabaseURL())
   const {
     client,
+    auth,
+    callback,
     leavePair,
     getVerifiedSession,
     POST,
@@ -67,9 +82,9 @@ async function checkAiAccess() {
   const workshop = "Гончарная мастерская"
   const answer = "Возьмите фартук в мастерскую."
   const cookies = new Map<string, Headers>()
-  async function login(user: string) {
+  async function login(user: string, sessionId = user) {
     const signature = createHmac("sha256", authSecret)
-      .update(user)
+      .update(sessionId)
       .digest("base64")
     const headers = new Headers({
       "Content-Type": "application/json",
@@ -77,12 +92,13 @@ async function checkAiAccess() {
       cookie:
         getCookies({ baseURL }).sessionToken.name +
         "=" +
-        encodeURIComponent(user + "." + signature),
+        encodeURIComponent(sessionId + "." + signature),
     })
     const { identity } = await getVerifiedSession(headers)
     assert.ok(identity && identity.userId === user)
     headers.set("X-Session-View", identity.sessionView)
-    cookies.set(user, headers)
+    if (sessionId === user) cookies.set(user, headers)
+    return headers
   }
   async function ask(
     user: string,
@@ -293,6 +309,39 @@ async function checkAiAccess() {
       [users]
     )
     for (const user of users) await login(user)
+    // Сверяем только синтетическую метку и ID без вывода текста запросов.
+    const marker = "Встреча «O’Brien» 'вечером' " + randomUUID()
+    const compile = PgDialect.prototype.sqlToQuery
+    let writeBound = false
+    let readBound = false
+    let insertedId: string | undefined
+    const spy = mock.method(
+      PgDialect.prototype,
+      "sqlToQuery",
+      function (this: PgDialect, ...args: Parameters<typeof compile>) {
+        const query = compile.apply(this, args)
+        assert.ok(!query.sql.includes(marker))
+        if (query.params.includes(marker) && query.sql.startsWith("insert"))
+          writeBound = true
+        if (
+          insertedId &&
+          query.sql.startsWith("select") &&
+          query.params.includes(insertedId)
+        ) {
+          assert.ok(!query.sql.includes(insertedId))
+          readBound = true
+        }
+        return query
+      }
+    )
+    try {
+      insertedId = await add(a, input(marker))
+      assert.equal((await getNote(a, insertedId))?.title, marker)
+      assert.ok(writeBound && readBound)
+    } finally {
+      spy.mock.restore()
+    }
+    assert.equal((await deleteNote(identity(a), insertedId)).status, 204)
     const personal = await add(a, input("personal"))
     const training = await add(a, input("Тренировка", { schedule: timed(18) }))
     const secret = await add(a, input("secret", { isSecret: true }))
@@ -522,6 +571,47 @@ async function checkAiAccess() {
     assert.equal((await ask(a)).status, 200)
     checkCalls(["Кино"])
 
+    // Реальные сессии одной тестовой учётной записи, обмен с Яндексом подменён.
+    const phoneId = randomUUID(),
+      renewedId = randomUUID()
+    await client.query(
+      "INSERT INTO session (id,user_id,token,expires_at,updated_at) SELECT id,$1,id,now()+interval '1 hour',now() FROM unnest($2::text[]) AS id",
+      [a, [phoneId, renewedId]]
+    )
+    const phone = await login(a, phoneId)
+    const renewed = await login(a, renewedId)
+    const old = cookies.get(a)!
+    const exchange = mock.method(
+      auth,
+      "handler",
+      async () =>
+        new Response(null, {
+          status: 302,
+          headers: {
+            Location: baseURL + "/",
+            "Set-Cookie": renewed.get("cookie") + "; HttpOnly; Path=/",
+          },
+        })
+    )
+    try {
+      const response = await callback(
+        new Request(baseURL + "/api/auth/callback/yandex?code=synthetic", {
+          headers: old,
+        })
+      )
+      assert.equal(response.status, 302)
+      assert.ok(!(await getVerifiedSession(old)).identity)
+      assert.equal(
+        (await getVerifiedSession(phone)).identity?.sessionId,
+        phoneId
+      )
+      assert.equal(
+        (await getVerifiedSession(renewed)).identity?.sessionId,
+        renewedId
+      )
+    } finally {
+      exchange.mock.restore()
+    }
     await client.query(
       "DELETE FROM note WHERE author_profile_id=ANY($1::uuid[])",
       [users]

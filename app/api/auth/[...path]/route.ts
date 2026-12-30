@@ -1,3 +1,4 @@
+import { applySetCookies } from "better-auth/cookies"
 import {
   auth,
   authClientIpHeader,
@@ -133,6 +134,27 @@ export async function GET(request: Request) {
     const location = response.headers.get("Location")
     const destination = location ? new URL(location, authOrigin) : null
     if (!destination || destination.origin !== authOrigin) return oauthFailure()
+    // Отзываем только заменённую сессию браузера после успешного входа.
+    if (
+      request.headers.has("cookie") &&
+      !destination.searchParams.has("error")
+    ) {
+      const issued = new Headers()
+      applySetCookies(issued, headers.getSetCookie())
+      const next = await getVerifiedSession(issued)
+      if (next.identity) {
+        const previous = await getVerifiedSession(request.headers)
+        if (
+          previous.identity &&
+          previous.identity.sessionId !== next.identity.sessionId
+        ) {
+          await revokeSession(
+            previous.identity.userId,
+            previous.identity.sessionId
+          )
+        }
+      }
+    }
     headers.set("Location", destination.href)
     return new Response(null, { status: response.status, headers })
   } catch {
