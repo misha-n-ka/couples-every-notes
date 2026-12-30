@@ -45,7 +45,7 @@ const hooks = registerHooks({
         export const authClientIpHeader = 'x-couples-auth-client-ip'
         export const auth = { handler: async request => { state.forwarded = request; return state.response } }
         export const getAuthClientIp = () => state.clientIp
-        export const getVerifiedSession = async () => ({ identity: state.identity })
+        export const getVerifiedSession = async (headers) => ({ identity: headers.get("cookie")==="session=synthetic" ? {...state.identity,sessionId:"new"} : state.identity })
         export const revokeSession = async () => { state.revoked = true }
         export const privateHeaders = source => {
           const headers = new Headers({ 'Cache-Control': 'private, no-store' })
@@ -182,6 +182,33 @@ test("callback passes code and state to Better Auth and preserves session cookie
   )
   assert.equal(response.headers.getSetCookie().length, 1)
   assert.equal(response.headers.get("Cache-Control"), "private, no-store")
+})
+
+test("successful OAuth replaces only the incoming session, cancellation preserves it", async () => {
+  state.identity = { userId: "owner", sessionId: "old", sessionView: "view" }
+  const callback = () =>
+    GET(
+      new Request(origin + "/api/auth/callback/yandex?code=synthetic", {
+        headers: { cookie: "session=old" },
+      })
+    )
+  for (const cookie of ["state=; Max-Age=0", "session=; Max-Age=0"]) {
+    state.response = new Response(null, {
+      status: 302,
+      headers: { Location: origin + "/?error=oauth", "Set-Cookie": cookie },
+    })
+    await callback()
+    assert.equal(state.revoked, false)
+  }
+  state.response = new Response(null, {
+    status: 302,
+    headers: {
+      Location: origin + "/",
+      "Set-Cookie": "session=synthetic; HttpOnly; Secure",
+    },
+  })
+  assert.equal((await callback()).status, 302)
+  assert.equal(state.revoked, true)
 })
 
 test("callback refuses an external redirect and shows an error for a failed exchange", async () => {

@@ -59,6 +59,10 @@ const poolOptions = {
 }
 const pool = new Pool(poolOptions)
 pool.on("error", () => console.error("DATABASE_POOL_ERROR"))
+// При разрыве во время транзакции pg отправляет ошибку и активному клиенту.
+pool.on("connect", (client) => {
+  client.on("error", () => console.error("DATABASE_CONNECTION_ERROR"))
+})
 export const db = drizzle({ client: pool, schema })
 
 export const auth = betterAuth({

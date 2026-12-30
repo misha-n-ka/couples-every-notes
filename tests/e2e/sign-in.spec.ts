@@ -58,3 +58,27 @@ test("после сбоя запроса входа можно повторит�
     await expect.poll(() => attempts).toBe(attempt)
   }
 })
+
+test("ограничение входа отличается от сбоя сервера", async ({ page }) => {
+  await page.route("**/api/auth/sign-in/social", (route) =>
+    route.fulfill({ status: 429, json: { code: "AUTH_UNAVAILABLE" } })
+  )
+  await page.goto("/")
+  const signIn = page.getByRole("button", { name: "Войти через Яндекс" })
+  await signIn.click()
+  await expect(
+    page.getByRole("alert").filter({ hasText: "Слишком много попыток входа" })
+  ).toBeVisible()
+  await expect(signIn).toBeEnabled()
+})
+
+test("защитные заголовки действуют на странице и API", async ({ request }) => {
+  for (const url of ["/", "/api/health"]) {
+    const headers = (await request.get(url)).headers()
+    expect(headers["strict-transport-security"]).toBe("max-age=31536000")
+    expect(headers["content-security-policy"]).toContain(
+      "frame-ancestors 'none'"
+    )
+    expect(headers["x-content-type-options"]).toBe("nosniff")
+  }
+})
